@@ -90,7 +90,7 @@ export interface Payment {
 export interface Lesson {
   id: string;
   spaceId: StudioSpaceId;
-  /** The lesson's group (optional): calendar color and label. */
+  /** The lesson's group (optional): its name in the calendar. */
   groupId?: string;
   /** ISO date, e.g. "2026-11-16". */
   date: string;

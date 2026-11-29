@@ -79,7 +79,7 @@ export function SeriesForm({ spaceId, groups, today }: { spaceId: string; groups
               ))}
             </select>
             <span id={`${id}-group-hint`} className="text-sm text-muted">
-              צבע ושם בלוח השנה. משתתפות לא מתמלאות מראש.
+              השם שלה מופיע בלוח השנה. משתתפות לא מתמלאות מראש.
             </span>
             <FieldError id={`${id}-groupId-error`} message={err.groupId} />
           </div>

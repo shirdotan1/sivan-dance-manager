@@ -77,7 +77,7 @@ export function LessonForm({ action, space, bank, draft, submitLabel }: LessonFo
               ))}
             </select>
             <span id={`${id}-group-hint`} className="text-sm text-muted">
-              קובעת את הצבע בלוח השנה.
+              השם שלה מופיע בלוח השנה.
             </span>
             <FieldError id={`${id}-groupId-error`} message={err.groupId} />
           </div>
