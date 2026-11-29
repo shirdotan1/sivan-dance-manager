@@ -5,11 +5,12 @@ import { FieldError } from "@/components/forms/FieldError";
 import { KindPicker } from "@/components/materials/KindPicker";
 import { MaterialLinkField } from "@/components/materials/MaterialLinkField";
 import { KindBadge, MaterialAction, MaterialArtist, MaterialTitle } from "@/components/materials/MaterialText";
+import { fill, SearchLinks, TitleInput, useYouTubeTitle } from "@/components/materials/SongAssist";
 import { guessLang, materialKindLabel, materialLinkError, titleFromLink } from "@/lib/format";
 import type { Material, MaterialKind } from "@/lib/types";
 
 /** A material: from the bank, or a new one (kind + title and/or link) created on save. */
-export type MaterialEntry = { id: string } | { kind: MaterialKind; title: string; link: string; key: string };
+export type MaterialEntry = { id: string } | { kind: MaterialKind; title: string; artist: string; link: string; key: string };
 
 const isExisting = (e: MaterialEntry): e is { id: string } => "id" in e;
 
@@ -36,7 +37,11 @@ export function MaterialsField({
   const [error, setError] = useState("");
   const pickRef = useRef<HTMLSelectElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const artistRef = useRef<HTMLInputElement>(null);
   const linkRef = useRef<HTMLInputElement | null>(null);
+  const youtube = useYouTubeTitle(titleRef);
+  // What the search links are built from (kept in step with the fields).
+  const [names, setNames] = useState({ title: "", artist: "" });
 
   const ids = entries.filter(isExisting).map((e) => e.id);
   const available = bank.filter((m) => !ids.includes(m.id));
@@ -48,11 +53,11 @@ export function MaterialsField({
           id: e.key,
           kind: e.kind,
           title: e.title || titleFromLink(e.link, e.kind),
-          artist: "",
+          artist: e.artist,
           style: "",
           ...(e.link ? { link: e.link } : {}),
           titleLang: guessLang(e.title),
-          artistLang: "he",
+          artistLang: guessLang(e.artist),
         };
 
   const addExisting = () => {
@@ -64,6 +69,7 @@ export function MaterialsField({
 
   const addNew = () => {
     const title = (titleRef.current?.value ?? "").trim();
+    const artist = kind === "song" ? (artistRef.current?.value ?? "").trim() : "";
     const link = (linkRef.current?.value ?? "").trim();
     if (!title && !link) {
       setError("יש להזין שם או להדביק לינק.");
@@ -77,10 +83,13 @@ export function MaterialsField({
       return;
     }
     setError("");
-    setEntries((prev) => [...prev, { kind, title, link, key: crypto.randomUUID() }]);
+    setEntries((prev) => [...prev, { kind, title, artist, link, key: crypto.randomUUID() }]);
     setStatus(`${materialKindLabel[kind]} ״${title || titleFromLink(link, kind)}״ נוסף ויישמר גם בבנק החומרים.`);
-    if (titleRef.current) titleRef.current.value = "";
+    fill(titleRef.current, ""); // like typing: the suggestions close too
+    if (artistRef.current) artistRef.current.value = "";
     if (linkRef.current) linkRef.current.value = "";
+    setNames({ title: "", artist: "" });
+    youtube.reset();
   };
 
   /** Enter in the quick-add fields adds the material instead of submitting the form (IME-safe). */
@@ -111,7 +120,7 @@ export function MaterialsField({
       <input
         type="hidden"
         name="materials"
-        value={JSON.stringify(entries.map((e) => (isExisting(e) ? { id: e.id } : { kind: e.kind, title: e.title, link: e.link })))}
+        value={JSON.stringify(entries.map((e) => (isExisting(e) ? { id: e.id } : { kind: e.kind, title: e.title, artist: e.artist, link: e.link })))}
       />
 
       {entries.length === 0 ? (
@@ -178,13 +187,50 @@ export function MaterialsField({
           חומר חדש (לא מהבנק)
           <span className="block text-sm font-normal text-muted">מספיק שם או לינק. החומר יישמר גם בבנק.</span>
         </p>
-        <KindPicker value={kind} onChange={setKind} name="" legend="סוג החומר החדש" />
+        <KindPicker
+          value={kind}
+          onChange={(k) => {
+            setKind(k); // the link field starts over with the new kind's rules
+            youtube.reset();
+          }}
+          name="" legend="סוג החומר החדש" />
         <div className="flex flex-col gap-1">
           <label htmlFor={`${id}-new-title`} className="font-medium">
             {kind === "song" ? "שם השיר" : "כותרת"}
           </label>
-          <input ref={titleRef} id={`${id}-new-title`} dir="auto" autoComplete="off" enterKeyHint="next" />
+          <div
+            className="contents"
+            onInput={(e) => {
+              const title = (e.target as HTMLInputElement).value;
+              setNames((n) => ({ ...n, title }));
+            }}
+          >
+            <TitleInput id={`${id}-new-title`} kind={kind} titleRef={titleRef} artistRef={artistRef} />
+          </div>
         </div>
+        {kind === "song" && (
+          <>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${id}-new-artist`} className="font-medium">
+                מבצע/ת <span className="font-normal text-muted">(לא חובה)</span>
+              </label>
+              <input
+                ref={artistRef}
+                id={`${id}-new-artist`}
+                dir="auto"
+                autoComplete="off"
+                enterKeyHint="next"
+                defaultValue={names.artist}
+                onInput={(e) => {
+                  const artist = e.currentTarget.value;
+                  setNames((n) => ({ ...n, artist }));
+                }}
+              />
+            </div>
+            <SearchLinks title={names.title} artist={names.artist} />
+          </>
+        )}
+        <div className="contents" onInput={(e) => void youtube.onLink((e.target as HTMLInputElement).value, kind)}>
         <MaterialLinkField
           key={kind}
           kind={kind}
@@ -193,6 +239,8 @@ export function MaterialsField({
             linkRef.current = el;
           }}
         />
+        </div>
+        {youtube.node}
         <div>
           <button type="button" className="btn btn-secondary" onClick={addNew}>
             הוספת החומר

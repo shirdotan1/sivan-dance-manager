@@ -158,12 +158,6 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
         </Link>
         <DeleteProjectButton projectId={project.id} name={project.name} sessions={sessions.length} />
       </div>
-
-      <div className="action-bar sm:hidden">
-        <Link href={`/spaces/${space.id}/projects/${project.id}/sessions/new`} className="btn btn-primary w-full">
-          + מפגש חדש
-        </Link>
-      </div>
     </>
   );
 }

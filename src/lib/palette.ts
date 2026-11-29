@@ -1,5 +1,5 @@
 /**
- * Fixed palette for groups and projects (calendar colors).
+ * Fixed palette for groups and projects (not the calendar, which marks by space).
  *
  * Every color is a mid-tone with ≥3:1 contrast against white, ivory and
  * the dark-theme surfaces (checked when chosen), so dots and bars stay

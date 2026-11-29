@@ -565,6 +565,130 @@
     }
   }
 
+  /* Suggestions under the song title. */
+  .song-options {
+    border: 1px solid var(--input-border);
+    border-radius: 0.75rem;
+    background: var(--surface);
+    overflow: hidden;
+
+    & > li {
+      min-block-size: var(--target-size);
+      padding: 0.5rem 0.75rem;
+      cursor: pointer;
+    }
+    & > li:hover,
+    & > li[aria-selected="true"] {
+      background: var(--brand-soft);
+    }
+    & > li[aria-selected="true"] {
+      outline: 2px solid var(--focus);
+      outline-offset: -2px;
+    }
+  }
+
+  /* ---------- Phone bottom bar (below 640px only) ---------- */
+  .bottom-nav {
+    display: none;
+  }
+
+  @media (width < 40rem) {
+    body:has(.bottom-nav) {
+      --nav-size: calc(3.75rem + env(safe-area-inset-bottom, 0px));
+    }
+
+    .bottom-nav {
+      display: block;
+      position: fixed;
+      inset-inline: 0;
+      inset-block-end: 0;
+      z-index: 10;
+      block-size: var(--nav-size);
+      padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+      background: var(--surface);
+      border-block-start: 1px solid var(--border);
+      /* Coming back waits: a tap that ends the typing must land where it started. */
+      transition: visibility 0s 0.4s;
+
+      & > ul {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+    }
+
+    .bottom-nav-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.125rem;
+      inline-size: 100%;
+      block-size: 3.75rem;
+      border-block-start: 3px solid transparent;
+      color: var(--muted);
+      font-size: 0.8125rem;
+      line-height: 1.2;
+      text-decoration: none;
+
+      &[data-add] {
+        color: var(--brand-strong);
+        font-weight: 600;
+
+        & svg {
+          border-radius: 999px;
+          background: var(--brand);
+          color: var(--on-brand);
+        }
+      }
+      /* Current: a bar and bold text, not color alone. */
+      &[aria-current] {
+        border-block-start-color: var(--coral-strong);
+        color: var(--brand-strong);
+        font-weight: 700;
+      }
+      &:focus-visible {
+        outline-offset: -3px;
+      }
+    }
+
+    /* The save/edit bars sit above it. */
+    body:has(.bottom-nav) .action-bar {
+      inset-block-end: var(--nav-size);
+      padding-block-end: 0.75rem;
+      transition: inset-block-end 0s 0.4s;
+    }
+
+    /* While typing (or pressing a bar's button, which ends it): out of the keyboard's way. */
+    body:has(
+        :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="button"], [type="submit"], [type="date"], [type="time"])):focus,
+        .action-bar :active
+      ) {
+      & .bottom-nav {
+        visibility: hidden;
+        transition-delay: 0s;
+      }
+      & .action-bar {
+        inset-block-end: 0;
+        transition-delay: 0s;
+      }
+    }
+  }
+
+  .sheet-item {
+    display: flex;
+    align-items: center;
+    inline-size: 100%;
+    min-block-size: calc(var(--target-size) + 4px);
+    color: var(--brand-strong);
+    font-weight: 600;
+    text-align: start;
+    text-decoration: none;
+
+    &:hover {
+      background: var(--brand-soft);
+    }
+  }
+
   /* Native modal confirm dialog. */
   .confirm-dialog {
     max-inline-size: min(28rem, calc(100vw - 2rem));
@@ -575,6 +699,14 @@
     background: var(--surface);
     color: var(--foreground);
     box-shadow: var(--shadow-card-hover);
+  }
+
+  /* The bottom bar's menus: near the thumb, scrollable when long. */
+  .bottom-sheet {
+    inline-size: calc(100vw - 2rem);
+    max-block-size: 75dvh;
+    margin-block-end: calc(1rem + env(safe-area-inset-bottom, 0px));
+    overflow: auto;
   }
 
   /* Without these, scrolling over the backdrop scrolls the page behind it. */
@@ -753,6 +885,17 @@
   padding-left: max(1rem, env(safe-area-inset-left, 0px));
   padding-right: max(1rem, env(safe-area-inset-right, 0px));
   padding-bottom: max(2.5rem, calc(1.5rem + env(safe-area-inset-bottom, 0px)));
+}
+
+/* Nothing ends up behind the phone bottom bar: page end and focused fields clear it
+   (and the action bar above it). */
+@media (width < 40rem) {
+  html:has(.bottom-nav) {
+    scroll-padding-block-end: calc(9rem + env(safe-area-inset-bottom, 0px));
+  }
+  body:has(.bottom-nav) .safe-page {
+    padding-bottom: calc(var(--nav-size) + 1.5rem);
+  }
 }
 
 /* Polyfilled switch: replace the light-grey "off" track (too faint behind

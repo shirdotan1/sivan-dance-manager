@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Heebo } from "next/font/google";
 import { Suspense } from "react";
+import { BottomNav } from "@/components/BottomNav";
 import { SiteHeader, SiteHeaderFallback } from "@/components/SiteHeader";
 import "./globals.css";
 
@@ -37,6 +38,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <main id="content" className="safe-page mx-auto w-full max-w-3xl flex-1 pt-6">
           {children}
         </main>
+        <Suspense fallback={null}>
+          <BottomNav />
+        </Suspense>
       </body>
     </html>
   );
