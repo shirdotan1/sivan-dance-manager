@@ -129,17 +129,23 @@ test("write 4 control — without the fault she leaves her groups and the pool",
 /** Ruling 3: a renewal failure on the space page is shown, not only logged. */
 test.describe("renewal failure on the space page", () => {
   test.use({ extraHTTPHeaders: { "x-test-fault": "renewal" } });
-  test("is shown in the slots section; the page still renders its lessons", async ({ page }) => {
-    const { go, vis } = await import("./support/fixtures");
+  test("is shown on the space page (its lessons still render) and on the management page", async ({ page }) => {
+    const { go, main, vis } = await import("./support/fixtures");
     await go(page, "/spaces/new-high-school");
+    await expect(main(page).getByRole("alert")).toContainText("חידוש השיעורים של המשבצות נכשל כרגע");
+    await expect(vis(page.getByRole("heading", { level: 2, name: /^שיעורים/ }))).toBeVisible();
+    await go(page, "/spaces/new-high-school/manage");
     const slots = vis(page.getByRole("region", { name: /משבצות שבועיות/ }));
     await expect(slots.getByRole("alert")).toContainText("חידוש השיעורים של המשבצות נכשל כרגע");
-    await expect(vis(page.getByRole("heading", { level: 2, name: /^שיעורים/ }))).toBeVisible();
   });
 });
 
 test("renewal control — no alert without the fault", async ({ page }) => {
-  const { go, vis } = await import("./support/fixtures");
+  const { go, main, vis } = await import("./support/fixtures");
   await go(page, "/spaces/new-high-school");
-  await expect(vis(page.getByRole("region", { name: /משבצות שבועיות/ })).getByRole("alert")).toHaveCount(0);
+  await expect(vis(page.getByRole("region", { name: "משבצות וקבוצות" }))).toBeVisible();
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
+  await go(page, "/spaces/new-high-school/manage");
+  await expect(vis(page.getByRole("region", { name: /משבצות שבועיות/ }))).toBeVisible();
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
 });

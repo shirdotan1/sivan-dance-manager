@@ -73,10 +73,9 @@ test("space page reached through a prefetched link: no false renewal alert", asy
   await prefetched;
   await link.click();
   await page.waitForURL("**/spaces/new-high-school");
-  const slots = vis(page.getByRole("region", { name: /משבצות שבועיות/ }));
-  await expect(slots).toBeVisible();
+  await expect(vis(page.getByRole("region", { name: "משבצות וקבוצות" }))).toBeVisible();
   await page.waitForLoadState("networkidle");
-  await expect(slots.getByRole("alert")).toHaveCount(0);
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
 });
 
 test("calendar reached through a prefetched link: no false renewal alert", async ({ page }) => {

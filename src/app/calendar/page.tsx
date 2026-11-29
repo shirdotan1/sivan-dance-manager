@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { renewSeries } from "@/lib/data/series";
 import { requireUser } from "@/lib/supabase/server";
-import { getCalendarEvents, getCalendarLegend, getProjects, getSpaces, type CalendarEvent } from "@/lib/data/queries";
+import { getCalendarEvents, getProjects, getSpaces, type CalendarEvent } from "@/lib/data/queries";
 import {
   WEEKDAYS,
   WEEKDAYS_SHORT,
@@ -14,7 +14,8 @@ import {
   shiftMonth,
 } from "@/lib/calendar";
 import { formatDate, todayIso } from "@/lib/format";
-import { NEUTRAL_COLOR } from "@/lib/palette";
+import { spaceShort } from "@/lib/spaceMarks";
+import { SpaceMark } from "@/components/SpaceMark";
 import { testFault } from "@/lib/testFaults";
 
 export const metadata: Metadata = { title: "לוח שנה" };
@@ -22,7 +23,8 @@ export const metadata: Metadata = { title: "לוח שנה" };
 /**
  * Month view of every lesson and session. ?month=YYYY-MM selects the month,
  * ?day=YYYY-MM-DD the day listed under the grid (both survive back/forward
- * and can be shared). Color is never the only cue: names always accompany it.
+ * and can be shared). Items are marked by space: color and shape, and the name in
+ * text (short in wide cells; in the day list and for screen readers on phones).
  */
 export default async function CalendarPage({ searchParams }: PageProps<"/calendar">) {
   const { month: monthParam, day: dayParam } = await searchParams;
@@ -47,9 +49,8 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
     console.error("series renewal failed", e);
     return e instanceof Error ? e.message : String(e);
   });
-  const [events, legend, spaces, projects] = await Promise.all([
+  const [events, spaces, projects] = await Promise.all([
     getCalendarEvents(gridFirst, gridLast),
-    getCalendarLegend(),
     getSpaces(),
     getProjects(),
   ]);
@@ -113,7 +114,9 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
                 const list = byDay.get(cell.date) ?? [];
                 const isSelected = cell.date === selected;
                 const isToday = cell.date === today;
-                const names = list.map((e) => (e.cancelled ? `${e.label} (מבוטל)` : e.label)).join(", ");
+                const names = list
+                  .map((e) => (e.label === e.context ? e.label : `${e.label} · ${e.context}`) + (e.cancelled ? " (מבוטל)" : ""))
+                  .join(", ");
                 return (
                   <td key={cell.date} data-out={!cell.inMonth || undefined} data-selected={isSelected || undefined}>
                     <Link
@@ -136,15 +139,18 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
                           {/* Phones: dots + count. Wider: dot + short name per event. */}
                           <span className="flex flex-wrap justify-center gap-0.5 sm:hidden">
                             {list.slice(0, 3).map((e) => (
-                              <span key={e.id} className={`calendar-dot ${e.cancelled ? "opacity-40" : ""}`} style={{ background: e.color }} />
+                              <SpaceMark key={e.id} spaceId={e.spaceId} cancelled={e.cancelled} />
                             ))}
                           </span>
                           <span className="text-xs sm:hidden">{list.length}</span>
                           <span className="hidden w-full min-w-0 flex-col gap-0.5 sm:flex">
                             {list.slice(0, 3).map((e) => (
-                              <span key={e.id} className={`calendar-chip ${e.cancelled ? "line-through opacity-60" : ""}`}>
-                                <span className="calendar-dot" style={{ background: e.color }} />
-                                <span className="min-w-0 truncate">{e.label}</span>
+                              <span key={e.id} className="calendar-chip">
+                                <SpaceMark spaceId={e.spaceId} cancelled={e.cancelled} />
+                                <span className="min-w-0">
+                                  <span className={`block truncate ${e.cancelled ? "line-through" : ""}`}>{e.label}</span>
+                                  {e.label !== e.context && <span className="block truncate">{spaceShort(e.spaceId)}</span>}
+                                </span>
                               </span>
                             ))}
                             {list.length > 3 && <span className="text-xs text-muted">+{list.length - 3}</span>}
@@ -171,7 +177,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
             {dayEvents.map((e) => (
               <li key={e.id}>
                 <Link href={e.href} className="flex items-center gap-3 py-2 no-underline hover:bg-brand-soft">
-                  <span aria-hidden="true" className="h-10 w-1.5 shrink-0 rounded-full" style={{ background: e.color }} />
+                  <SpaceMark spaceId={e.spaceId} cancelled={e.cancelled} large />
                   <span className="min-w-0 flex-1">
                     <span className={`block font-semibold ${e.cancelled ? "line-through" : ""}`}>{e.label}</span>
                     <span className="text-sm text-muted">
@@ -225,20 +231,15 @@ export default async function CalendarPage({ searchParams }: PageProps<"/calenda
 
       <section aria-labelledby="legend-heading" className="card card-section">
         <h2 id="legend-heading" className="mb-3">
-          מקרא צבעים
+          מקרא: המרחבים בלוח
         </h2>
         <ul className="grid gap-2 sm:grid-cols-2" role="list">
-          {legend.map((item) => (
-            <li key={item.id} className="flex items-center gap-2">
-              <span aria-hidden="true" className="calendar-dot size-3!" style={{ background: item.color }} />
-              <span className="font-medium">{item.name}</span>
-              <span className="text-sm text-muted">· {item.context}</span>
+          {spaces.map((s) => (
+            <li key={s.id} className="flex items-center gap-2">
+              <SpaceMark spaceId={s.id} large />
+              <span className="font-medium">{s.name}</span>
             </li>
           ))}
-          <li className="flex items-center gap-2">
-            <span aria-hidden="true" className="calendar-dot size-3!" style={{ background: NEUTRAL_COLOR }} />
-            <span className="font-medium">שיעור בלי קבוצה</span>
-          </li>
         </ul>
       </section>
     </>

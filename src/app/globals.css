@@ -33,6 +33,10 @@
   --danger-soft: #fbe9e6;
   /* Keyboard focus ring in the main accent: ≈9:1 on ivory/white. */
   --focus: #7a2348;
+  /* Calendar marks by space (with a shape each): plum, strong coral, turquoise of the group palette. */
+  --space-balance: var(--brand);
+  --space-school: var(--coral-strong);
+  --space-private: #11858f;
   --shadow-card: 0 1px 2px rgb(46 26 42 / 0.05), 0 8px 24px -8px rgb(46 26 42 / 0.12);
   --shadow-card-hover: 0 2px 4px rgb(46 26 42 / 0.06), 0 14px 32px -10px rgb(46 26 42 / 0.18);
   --radius-card: 1.25rem;
@@ -511,6 +515,37 @@
     border-radius: 999px;
   }
 
+  /* Space mark: color + shape (never color alone). Contrast ≥3:1 on every
+     calendar surface in both themes (checked in e2e/feedback-a.spec.ts). */
+  .space-mark {
+    --mark: var(--space-balance);
+    display: inline-block;
+    flex-shrink: 0;
+    inline-size: 0.625rem;
+    block-size: 0.625rem;
+    border: 2px solid var(--mark);
+    background: var(--mark);
+
+    &[data-space="balance-studio"] {
+      border-radius: 999px;
+    }
+    &[data-space="new-high-school"] {
+      --mark: var(--space-school);
+    }
+    &[data-space="private-lessons"] {
+      --mark: var(--space-private);
+      rotate: 45deg;
+      scale: 0.85;
+    }
+    &[data-cancelled] {
+      background: transparent;
+    }
+    &[data-large] {
+      inline-size: 0.875rem;
+      block-size: 0.875rem;
+    }
+  }
+
   .calendar-chip {
     display: flex;
     align-items: center;
@@ -524,7 +559,8 @@
     .calendar td[data-selected] .calendar-day {
       border-color: Highlight;
     }
-    .calendar-dot {
+    .calendar-dot,
+    .space-mark {
       forced-color-adjust: none; /* the dot's color is information */
     }
   }

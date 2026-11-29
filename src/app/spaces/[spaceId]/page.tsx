@@ -3,20 +3,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { MaterialTitle } from "@/components/materials/MaterialText";
-import { GroupCard } from "@/components/GroupCard";
-import { GroupForm } from "@/components/GroupForm";
 import { PoolManager } from "@/components/PoolManager";
-import { SeriesChangeForm, SeriesForm } from "@/components/SeriesManager";
+import { RenewalAlert } from "@/components/RenewalAlert";
+import { ScheduleStrip } from "@/components/ScheduleStrip";
 import { SpaceOverview } from "@/components/SpaceOverview";
-import { createGroup } from "@/lib/actions/groups";
 import { getLessonsForSpace, getProjects, getMaterials, getSpace } from "@/lib/data/queries";
-import { getSeriesForSpace, renewSeries, slotDates, type Conflict } from "@/lib/data/series";
+import { activeSlots, attentionDates, getSeriesForSpace, renewSpace } from "@/lib/data/series";
 import { hasStarted, nowInIsrael, tookPlace } from "@/lib/lessonTime";
 import { requireUser } from "@/lib/supabase/server";
-import { testFault } from "@/lib/testFaults";
-import { addDays, formatCurrency, formatDate, projectTypeLabel, todayIso, WEEKDAYS } from "@/lib/format";
+import { formatCurrency, formatDate, projectTypeLabel, todayIso } from "@/lib/format";
 import { activeStudents, studentsByIds } from "@/lib/lookup";
-import type { Lesson, LessonSeries, PrivateSpace, StudioSpace } from "@/lib/types";
+import type { Lesson, PrivateSpace, StudioSpace } from "@/lib/types";
 
 export async function generateMetadata({ params }: PageProps<"/spaces/[spaceId]">): Promise<Metadata> {
   const { spaceId } = await params;
@@ -42,20 +39,10 @@ export default async function SpacePage({ params }: PageProps<"/spaces/[spaceId]
 async function StudioSpaceView({ space }: { space: StudioSpace }) {
   const { supabase } = await requireUser();
   // Weekly slots: fill the next 8 weeks before showing the lessons. A failure
-  // must not hide the page — the next view renews again.
-  // A failure is shown in the slots section (and logged); the page still renders.
-  const outcome = await (async () => {
-    if (await testFault("renewal")) throw new Error("Injected test fault: renewal");
-    return { result: await renewSeries(supabase, [space.id]), error: null };
-  })().catch((e: unknown) => {
-    console.error("series renewal failed", e);
-    return { result: null, error: e instanceof Error ? e.message : String(e) };
-  });
-  const renewal = outcome.result;
-  const renewalError = outcome.error;
+  // must not hide the page: it is shown under the strip, and the next view renews again.
+  const { result: renewal, error: renewalError } = await renewSpace(supabase, space.id);
   const [spaceLessons, series] = await Promise.all([getLessonsForSpace(space.id), getSeriesForSpace(supabase, space.id)]);
   const pool = activeStudents(space.students);
-  const today = todayIso();
   // The shared rule (src/lib/lessonTime.ts): a lesson has "happened" once its
   // start (date + time, Israel) passed; it counts if it also isn't cancelled.
   const now = nowInIsrael();
@@ -68,65 +55,8 @@ async function StudioSpaceView({ space }: { space: StudioSpace }) {
 
   return (
     <>
-      <section aria-labelledby="groups-heading" className="mb-10">
-        <h2 id="groups-heading" className="mb-3">
-          קבוצות ({space.groups.length})
-        </h2>
-        {space.groups.length === 0 ? (
-          <p className="empty-state mb-4">אין עדיין קבוצות במרחב. אפשר ליצור קבוצה בטופס למטה.</p>
-        ) : (
-          <ul className="grid gap-4 sm:grid-cols-2" role="list">
-            {space.groups.map((group) => (
-              <GroupCard
-                key={group.id}
-                group={group}
-                pool={pool}
-                members={activeStudents(studentsByIds(space.students, group.studentIds))}
-              />
-            ))}
-          </ul>
-        )}
-        <details className="disclosure mt-4">
-          <summary>+ קבוצה חדשה</summary>
-          <GroupForm action={createGroup.bind(null, space.id)} pool={pool} submitLabel="יצירת הקבוצה" />
-        </details>
-      </section>
-
-      <section aria-labelledby="series-heading" className="mb-10">
-        <h2 id="series-heading" className="mb-3">
-          משבצות שבועיות ({series.filter((x) => !x.stopsOn || x.stopsOn > today).length})
-        </h2>
-        {renewalError && (
-          <p role="alert" className="mb-4 rounded-2xl bg-danger-soft p-3 text-sm font-medium">
-            חידוש השיעורים של המשבצות נכשל כרגע, ולכן ייתכן ששיעורים קרובים חסרים ברשימה. השיעורים שכבר קיימים מוצגים; פתיחה מחדש של
-            הדף תנסה שוב.
-            <span className="block font-normal text-muted" dir="auto">
-              ({renewalError})
-            </span>
-          </p>
-        )}
-        {series.length === 0 ? (
-          <p className="empty-state mb-4">אין עדיין משבצות קבועות. משבצת יוצרת שיעורים לשמונה שבועות קדימה ומתחדשת לבד.</p>
-        ) : (
-          <ul className="mb-4 grid gap-3" role="list">
-            {series.map((s) => (
-              <SeriesItem
-                key={s.id}
-                spaceId={space.id}
-                series={s}
-                groupName={groupName(s.groupId)}
-                today={today}
-                conflicts={(renewal?.conflicts ?? []).filter((c) => c.seriesId === s.id)}
-                changed={(renewal?.changed ?? []).filter((c) => c.seriesId === s.id).map((c) => c.date)}
-              />
-            ))}
-          </ul>
-        )}
-        <details className="disclosure">
-          <summary>+ משבצת שבועית חדשה</summary>
-          <SeriesForm spaceId={space.id} groups={space.groups} today={today} />
-        </details>
-      </section>
+      <ScheduleStrip spaceId={space.id} slots={activeSlots(series, todayIso())} groups={space.groups.length} attention={attentionDates(renewal)} />
+      {renewalError && <RenewalAlert error={renewalError} />}
 
       <section aria-labelledby="lessons-heading" className="mb-10">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -268,66 +198,6 @@ async function PrivateSpaceView({ space }: { space: PrivateSpace }) {
         </Link>
       </div>
     </>
-  );
-}
-
-function SeriesItem({
-  spaceId,
-  series,
-  groupName,
-  today,
-  conflicts,
-  changed,
-}: {
-  spaceId: string;
-  series: LessonSeries;
-  groupName?: string;
-  today: string;
-  conflicts: Conflict[];
-  /** Dates whose planned adoption was skipped: the lesson changed meanwhile. */
-  changed: string[];
-}) {
-  const stopped = Boolean(series.stopsOn && series.stopsOn <= today);
-  return (
-    <li className="card flex flex-wrap items-center justify-between gap-2">
-      <span>
-        <span className="block font-semibold">
-          כל יום {WEEKDAYS[series.weekday]} · <bdi dir="ltr">{series.time}</bdi>
-          {groupName && <span className="font-normal"> · {groupName}</span>}
-        </span>
-        <span className="text-sm text-muted">
-          החל מ־{formatDate(series.startsOn)}
-          {series.stopsOn && ` · ${stopped ? "הופסקה" : "תיפסק"} מ־${formatDate(series.stopsOn)}`}
-        </span>
-      </span>
-      {stopped && <span className="rounded-full bg-danger-soft px-2.5 py-0.5 text-sm">הופסקה</span>}
-      {conflicts.length + changed.length > 0 && (
-        <ul className="basis-full text-sm font-medium text-danger" role="list">
-          {conflicts.map((c) => (
-            <li key={c.date}>
-              לא נוצר שיעור ב־{formatDate(c.date)}:{" "}
-              {c.kind === "ambiguous" ? "יש באותה שעה כמה שיעורים, ולא ברור לאיזה לצרף." : "באותה שעה כבר יש שיעור של משבצת אחרת."}
-            </li>
-          ))}
-          {changed.map((d) => (
-            <li key={`changed-${d}`}>השיעור של {formatDate(d)} לא צורף למשבצת: הוא השתנה בזמן החידוש. בפתיחה הבאה של הדף זה ייבדק שוב.</li>
-          ))}
-        </ul>
-      )}
-      {!stopped && (
-        <details className="disclosure basis-full">
-          <summary>שינוי המשבצת מכאן והלאה</summary>
-          <SeriesChangeForm
-            spaceId={spaceId}
-            seriesId={series.id}
-            weekday={series.weekday}
-            time={series.time}
-            today={today}
-            nextDate={slotDates(series, today, addDays(today, 7))[0] ?? today}
-          />
-        </details>
-      )}
-    </li>
   );
 }
 

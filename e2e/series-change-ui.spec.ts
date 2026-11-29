@@ -26,7 +26,7 @@ async function slotWithOccurrences(page: Page, info: TestInfo, minute: number, d
   return { id: data.id as string, weekday, time, occ: occ! };
 }
 async function openChange(page: Page, weekday: number, time: string) {
-  await go(page, `/spaces/${SPACE}`);
+  await go(page, `/spaces/${SPACE}/manage`);
   const item = vis(page.getByRole("region", { name: /משבצות שבועיות/ })).locator("li", { hasText: `כל יום ${WEEKDAYS[weekday]} · ${time}` });
   await item.getByText("שינוי המשבצת מכאן והלאה").click();
   return item.getByRole("form", { name: "שינוי המשבצת מכאן והלאה" });

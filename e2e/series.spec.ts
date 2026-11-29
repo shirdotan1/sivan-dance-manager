@@ -46,7 +46,7 @@ async function createAndRecord(page: Page, time: string) {
 }
 
 async function openSlotForm(page: Page) {
-  await go(page, `/spaces/${SPACE}`);
+  await go(page, `/spaces/${SPACE}/manage`);
   await vis(page.getByText("+ משבצת שבועית חדשה")).click();
   return vis(page.getByRole("form", { name: "משבצת שבועית חדשה" }));
 }
@@ -92,8 +92,9 @@ test("creating a slot: preview first, then 8 weeks of envelopes, marked in the l
   expect(participants).toBe(0); // never pre-filled
 
   // Listed: the slot, and the upcoming lessons carry the weekly-slot mark.
-  await go(page, `/spaces/${SPACE}`);
+  await go(page, `/spaces/${SPACE}/manage`);
   await expect(vis(page.getByRole("region", { name: /משבצות שבועיות/ }))).toContainText(`כל יום ${WEEKDAYS[weekday]} · ${time}`);
+  await go(page, `/spaces/${SPACE}`);
   const upcoming = vis(page.getByRole("list", { name: /קרובים/ }));
   await expect(upcoming.getByText("משבצת שבועית").first()).toBeVisible();
   await expectNoOverflow(page);
@@ -280,6 +281,8 @@ test("renewal never creates a conflicting occurrence: the newer of two same-time
   await go(page, `/spaces/${SPACE}`);
   expect((await occurrences(older)).map((o) => o.series_date)).toEqual(expectedDates(weekday));
   expect(await occurrences(newer)).toEqual([]);
+  await expect(vis(page.getByRole("link", { name: /דורשים תשומת לב|דורש תשומת לב/ }))).toBeVisible();
+  await go(page, `/spaces/${SPACE}/manage`);
   await expect(vis(page.getByRole("region", { name: /משבצות שבועיות/ }))).toContainText("באותה שעה כבר יש שיעור של משבצת אחרת");
   await go(page, `/spaces/${SPACE}`);
   expect(await occurrences(newer)).toEqual([]);
