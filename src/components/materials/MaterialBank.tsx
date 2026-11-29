@@ -146,26 +146,31 @@ export function MaterialBank({ materials, usage }: { materials: Material[]; usag
   );
 }
 
-/** "Used in N lessons and M sessions", expandable to links. */
+/** "Attached to N lessons and M sessions" (cancelled ones aren't counted), expandable to links. */
 function MaterialUsage({ uses, title }: { uses: MaterialUse[]; title: string }) {
-  const lessons = uses.filter((u) => u.kind === "lesson").length;
-  const sessions = uses.length - lessons;
-  if (uses.length === 0) return <p className="basis-full text-sm text-muted">עדיין לא שימש בשיעורים או במפגשים.</p>;
+  if (uses.length === 0) return <p className="basis-full text-sm text-muted">עדיין לא צורף לשיעורים או למפגשים.</p>;
+  const active = uses.filter((u) => !u.cancelled);
+  const lessons = active.filter((u) => u.kind === "lesson").length;
+  const sessions = active.length - lessons;
   const parts = [
-    lessons ? (lessons === 1 ? "שיעור אחד" : `${lessons} שיעורים`) : "",
-    sessions ? (sessions === 1 ? "מפגש אחד" : `${sessions} מפגשים`) : "",
+    lessons ? (lessons === 1 ? "לשיעור אחד" : `ל־${lessons} שיעורים`) : "",
+    sessions ? (sessions === 1 ? "למפגש אחד" : `ל־${sessions} מפגשים`) : "",
   ].filter(Boolean);
   return (
     <details className="disclosure basis-full">
       <summary>
-        שימוש: {parts.join(" ו־")}
+        צורף {parts.length ? parts.join(" ו") : "לשיעורים מבוטלים בלבד"}
         <span className="visually-hidden"> — {title}</span>
       </summary>
       <ul className="grid gap-1 px-4 pb-3" role="list">
         {uses.map((u) => (
           <li key={u.href}>
             <Link href={u.href} className="tap-link text-brand-strong underline underline-offset-4">
-              {u.kind === "lesson" ? "שיעור" : "מפגש"} {formatShortDate(u.date)} · {u.label}
+              <span className={u.cancelled ? "line-through" : undefined}>
+                {u.kind === "lesson" ? "שיעור" : "מפגש"} {formatShortDate(u.date)} · {u.label}
+              </span>
+              {u.cancelled && <span className="ms-2 font-medium text-danger">מבוטל</span>}
+              {u.planned && <span className="ms-2 text-muted">מתוכנן</span>}
             </Link>
           </li>
         ))}

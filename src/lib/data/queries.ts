@@ -2,7 +2,7 @@ import "server-only";
 import { requireUser } from "@/lib/supabase/server";
 import { connection } from "next/server";
 import { addDays, nowTimeIsrael, shortTime, todayIso } from "@/lib/format";
-import { nowInIsrael, tookPlace } from "@/lib/lessonTime";
+import { hasStarted, nowInIsrael, tookPlace } from "@/lib/lessonTime";
 import type { Participation } from "@/lib/attendance";
 import { NEUTRAL_COLOR } from "@/lib/palette";
 import type {
@@ -264,19 +264,15 @@ export interface CalendarEvent {
   time: string;
   /** Group / project name (or the space name for a lesson without a group). */
   label: string;
+  /** The calendar marks items by space (src/lib/spaceMarks.ts). */
+  spaceId: string;
   /** Where it happens: space name (lessons) or "שיעורים פרטיים" (sessions). */
   context: string;
+  /** Group / project color (home "next up"; not the calendar). */
   color: string;
   href: string;
   /** A cancelled lesson occurrence (shown as cancelled, never "next up"). */
   cancelled?: boolean;
-}
-
-export interface LegendItem {
-  id: string;
-  name: string;
-  color: string;
-  context: string;
 }
 
 /** Lessons and sessions between two dates (inclusive), sorted by date and time. */
@@ -303,6 +299,7 @@ export async function getCalendarEvents(first: string, last: string): Promise<Ca
       kind: "lesson" as const,
       date: l.date,
       time: shortTime(l.time),
+      spaceId: l.space_id,
       label: l.groups?.name ?? spaceName.get(l.space_id) ?? "שיעור",
       context: spaceName.get(l.space_id) ?? "",
       color: l.groups?.color ?? NEUTRAL_COLOR,
@@ -314,6 +311,7 @@ export async function getCalendarEvents(first: string, last: string): Promise<Ca
       .map((s) => ({
         id: s.id,
         kind: "session" as const,
+        spaceId: "private-lessons",
         date: s.date,
         time: shortTime(s.time),
         label: s.projects!.name,
@@ -323,23 +321,6 @@ export async function getCalendarEvents(first: string, last: string): Promise<Ca
       })),
   ];
   return events.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : a.date + a.time > b.date + b.time ? 1 : 0));
-}
-
-/** Color legend: every group (studio spaces) and project, with where it belongs. */
-export async function getCalendarLegend(): Promise<LegendItem[]> {
-  const { supabase } = await requireUser();
-  const [groups, projects, spaces] = await Promise.all([
-    supabase.from("groups").select("id, name, color, space_id, created_at").order("created_at"),
-    supabase.from("projects").select("id, name, color, created_at").order("created_at"),
-    supabase.from("spaces").select("id, name"),
-  ]);
-  if (groups.error) fail("legend groups", groups.error);
-  if (projects.error) fail("legend projects", projects.error);
-  const spaceName = new Map((spaces.data ?? []).map((s) => [s.id as string, s.name as string]));
-  return [
-    ...(groups.data ?? []).map((g) => ({ id: g.id, name: g.name, color: g.color, context: spaceName.get(g.space_id) ?? "" })),
-    ...(projects.data ?? []).map((p) => ({ id: p.id, name: p.name, color: p.color, context: spaceName.get("private-lessons") ?? "" })),
-  ];
 }
 
 // ---------- Open payments (private space) ----------
@@ -565,21 +546,26 @@ export async function getSpaceAttendance(space: Space): Promise<{
 export interface MaterialUse {
   href: string;
   date: string;
+  time: string;
   label: string;
   kind: "lesson" | "session";
+  cancelled?: boolean;
+  /** Not started yet (the shared rule) and not cancelled. */
+  planned?: boolean;
 }
 
-/** For each song id: the lessons and sessions that use it, newest first. */
+/** For each song id: the lessons and sessions it is attached to, newest first. */
 export async function getMaterialUsage(): Promise<Record<string, MaterialUse[]>> {
   const { supabase } = await requireUser();
   const [ls, ss] = await Promise.all([
-    supabase.from("lesson_songs").select("song_id, lessons(id, space_id, date, spaces(name), groups(name))"),
-    supabase.from("session_songs").select("song_id, sessions(id, date, projects(id, name))"),
+    supabase.from("lesson_songs").select("song_id, lessons(id, space_id, date, time, cancelled_at, spaces(name), groups(name))"),
+    supabase.from("session_songs").select("song_id, sessions(id, date, time, projects(id, name, spaces(name)))"),
   ]);
   if (ls.error) fail("song usage (lessons)", ls.error);
   if (ss.error) fail("song usage (sessions)", ss.error);
-  type L = { song_id: string; lessons: { id: string; space_id: string; date: string; spaces: { name: string } | null; groups: { name: string } | null } | null };
-  type S = { song_id: string; sessions: { id: string; date: string; projects: { id: string; name: string } | null } | null };
+  type L = { song_id: string; lessons: { id: string; space_id: string; date: string; time: string; cancelled_at: string | null; spaces: { name: string } | null; groups: { name: string } | null } | null };
+  type S = { song_id: string; sessions: { id: string; date: string; time: string; projects: { id: string; name: string; spaces: { name: string } | null } | null } | null };
+  const now = nowInIsrael();
   const usage: Record<string, MaterialUse[]> = {};
   const add = (id: string, u: MaterialUse) => (usage[id] ??= []).push(u);
   for (const r of ls.data as unknown as L[]) {
@@ -588,6 +574,8 @@ export async function getMaterialUsage(): Promise<Record<string, MaterialUse[]>>
     add(r.song_id, {
       kind: "lesson",
       date: l.date,
+      time: shortTime(l.time),
+      ...(l.cancelled_at ? { cancelled: true } : hasStarted(l, now) ? {} : { planned: true }),
       href: `/spaces/${l.space_id}/lessons/${l.id}`,
       label: l.groups?.name ? `${l.groups.name} · ${l.spaces?.name ?? ""}` : (l.spaces?.name ?? "שיעור"),
     });
@@ -598,11 +586,13 @@ export async function getMaterialUsage(): Promise<Record<string, MaterialUse[]>>
     add(r.song_id, {
       kind: "session",
       date: s.date,
+      time: shortTime(s.time),
+      ...(hasStarted(s, now) ? {} : { planned: true }),
       href: `/spaces/private-lessons/projects/${s.projects!.id}/sessions/${s.id}`,
-      label: s.projects!.name,
+      label: s.projects!.spaces ? `${s.projects!.name} · ${s.projects!.spaces.name}` : s.projects!.name,
     });
   }
-  for (const list of Object.values(usage)) list.sort((a, b) => (a.date < b.date ? 1 : -1));
+  for (const list of Object.values(usage)) list.sort((a, b) => (a.date + a.time < b.date + b.time ? 1 : -1));
   return usage;
 }
 
