@@ -5,7 +5,7 @@ import { nowInIsrael } from "../src/lib/lessonTime";
 import { allRows } from "../src/lib/paging";
 import { GROUP_CAP, parseQuery, phoneQuality, rank, readSearchParams, searchHref, textQuality, type Searchable } from "../src/lib/search";
 import { TAG, db } from "./support/env";
-import { expect, expectNoOverflow, go, main, test, vis } from "./support/fixtures";
+import { expect, expectNoOverflow, go, main, submit, test, vis } from "./support/fixtures";
 
 /** Global search. Every row a test creates carries TAG and a token of its own, per width. */
 
@@ -211,7 +211,8 @@ test("materials: title, artist and note; the bank opens on the item, expanded, a
 
   // Again, after hiding it by hand: every arrival opens it.
   await go(page, `/materials?item=${main_}`);
-  await expect(main(page).locator(`#item-${main_}`).getByRole("link", { name: "חומר מרכזי בפרויקט" })).toHaveAttribute("href", `/spaces/private-lessons/projects/${project}`);
+  await expect(main(page).locator(`#item-${main_}`).getByRole("link", { name: `חומר מרכזי של ${TAG} פרויקט-חומר ${info.project.name}`, exact: true })).toHaveAttribute("href", `/spaces/private-lessons/projects/${project}`);
+  await expect(main(page).locator(`#item-${main_}`).locator("summary").first()).toContainText(`חומר מרכזי של ${TAG} פרויקט-חומר ${info.project.name}`);
   await go(page, `/materials?item=${loose}`);
   await expect(main(page).locator(`#item-${loose}`)).toContainText("עדיין לא צורף");
   await go(page, "/materials?item=00000000-0000-0000-0000-000000000000");
@@ -298,6 +299,59 @@ test("sessions: note, project, caption, and a FORMER project member by her payme
   await expect(hits(page, "קבוצות ופרויקטים")).toHaveAttribute("href", `/spaces/${PRIVATE}/projects/${project}`);
   await events.click();
   await page.waitForURL(`**${href}`);
+});
+
+test("a member REMOVED in the project's edit form: her payment row stays, and her name still finds the session she was in", async ({ page }, info) => {
+  const t = `הוסרה${info.project.name.slice(-3)}`;
+  const sb = await db();
+  const leaving = await insert("students", { space_id: PRIVATE, name: `${TAG} עוזבת${t}` });
+  const staying = await insert("students", { space_id: PRIVATE, name: `${TAG} נשארת${t}` });
+  const project = await insert("projects", { space_id: PRIVATE, name: `${TAG} פרויקט${t}`, type: "group", color: "#7c3aed" });
+  for (const student_id of [leaving, staying]) await link("project_participants", { project_id: project, student_id });
+  const members = async () => {
+    const { data, error } = await sb.from("project_participants").select("student_id").eq("project_id", project);
+    if (error) throw error;
+    return data.map((r) => r.student_id as string).sort();
+  };
+
+  // The session, as Sivan creates it: the form writes a payment row per member.
+  await go(page, `/spaces/${PRIVATE}/projects/${project}/sessions/new`);
+  const form = main(page);
+  await form.locator('input[name="date"]').fill(addDays(nowInIsrael().date, -3));
+  await form.locator('input[name="time"]').fill("07:40");
+  await form.locator(`[name="amount_${leaving}"]`).fill("120");
+  await form.locator('textarea[name="notes"]').fill(`${TAG} מפגש`);
+  await submit(page).click();
+  await page.waitForURL(/\/sessions\/[0-9a-f-]{36}\?saved=1$/);
+  const session = new URL(page.url()).pathname.split("/").pop()!;
+  const payments = async () => {
+    const { data, error } = await sb.from("session_payments").select("student_id, amount, paid").eq("session_id", session);
+    if (error) throw error;
+    return data.sort((a, b) => a.amount - b.amount);
+  };
+  const before = await payments();
+  expect(before).toEqual([
+    { student_id: staying, amount: 0, paid: false },
+    { student_id: leaving, amount: 120, paid: false },
+  ]);
+
+  // The removal, in the project's edit form.
+  await go(page, `/spaces/${PRIVATE}/projects/${project}/edit`);
+  const box_ = main(page).getByRole("checkbox", { name: `${TAG} עוזבת${t}` });
+  await expect(box_).toBeChecked();
+  await box_.uncheck();
+  await submit(page).click();
+  await page.waitForURL(`**/projects/${project}?saved=1`);
+  expect(await members(), "really removed").toEqual([staying]);
+  expect(await payments(), "every payment row stays as it was").toEqual(before);
+
+  const events = hits(page, "שיעורים ומפגשים");
+  for (const who of ["עוזבת", "נשארת"]) {
+    await go(page, url(`${who}${t}`));
+    await expect(events, who).toHaveCount(1);
+    await expect(events).toHaveAttribute("href", `/spaces/${PRIVATE}/projects/${project}/sessions/${session}`);
+    await expect(events).toContainText("נמצא בשם משתתפת");
+  }
 });
 
 test("the page: hints, live results in the URL, chips push, Back and forward, a pasted link, the cap, Enter", async ({ page }, info) => {

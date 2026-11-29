@@ -185,7 +185,7 @@ function MaterialUsage({ uses, mainOf, title }: { uses: MaterialUse[]; mainOf: M
   return (
     <details data-usage="" className="disclosure basis-full">
       <summary>
-        {uses.length === 0 ? "חומר מרכזי בפרויקט" : <>צורף {parts.length ? parts.join(" ו") : "לשיעורים מבוטלים בלבד"}</>}
+        {uses.length === 0 ? <>חומר מרכזי של <bdi>{mainOf.map((p) => p.name).join(", ")}</bdi></> : <>צורף {parts.length ? parts.join(" ו") : "לשיעורים מבוטלים בלבד"}</>}
         <span className="visually-hidden"> — {title}</span>
       </summary>
       <ul className="grid gap-1 px-4 pb-3" role="list">
@@ -193,7 +193,7 @@ function MaterialUsage({ uses, mainOf, title }: { uses: MaterialUse[]; mainOf: M
           <li key={p.href}>
             <Link href={p.href} className="tap-link text-brand-strong underline underline-offset-4">
               <span>
-                חומר מרכזי בפרויקט <bdi>{p.name}</bdi>
+                חומר מרכזי של <bdi>{p.name}</bdi>
               </span>
             </Link>
           </li>
