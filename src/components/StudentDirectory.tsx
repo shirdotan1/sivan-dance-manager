@@ -71,7 +71,9 @@ export function StudentDirectory({ spaces, sort }: { spaces: DirectorySpace[]; s
               {s.students.map((st) => (
                 <li key={st.id}>
                   <Link href={`/students/${st.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 py-1 no-underline hover:bg-brand-soft">
-                    <span className="min-w-0 font-medium wrap-anywhere text-brand-strong underline-offset-4 hover:underline">{st.name}</span>
+                    <span className="min-w-0 font-medium wrap-anywhere text-brand-strong underline-offset-4 hover:underline">
+                      <bdi>{st.name}</bdi>
+                    </span>
                     <span className="text-sm text-muted">
                       <Numbers student={st} isPrivate={s.isPrivate} />
                     </span>

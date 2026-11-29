@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addDays, formatShortDate } from "../src/lib/format";
+import { addDays, formatDate, formatShortDate } from "../src/lib/format";
 import { nowInIsrael } from "../src/lib/lessonTime";
 import { readStudentSort, sortStudents, studentSortHref } from "../src/lib/studentSort";
 import { TAG, db } from "./support/env";
@@ -114,9 +114,20 @@ test("students page: held only, last date, as on her card; sorted three ways, to
   expect((await row("דנה").getByRole("link").boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expectNoOverflow(page);
 
-  // The same numbers as on her card.
-  await row("דנה").getByRole("link").click();
-  await page.waitForURL(`**/students/${dana}`);
-  const glance = vis(page.getByRole("region", { name: "במבט אחד" }));
-  await expect(glance.locator("dt", { hasText: "שיעורים שהייתה בהם" }).locator("xpath=following-sibling::dd[1]")).toHaveText("3");
+  // An English name is isolated, so it can't reorder the Hebrew line.
+  await expect(row("דנה").locator("bdi")).toHaveText(`${TAG} ${t} דנה`);
+
+  // The same numbers as on the card: a studio student, and a private one.
+  for (const [name, id, label, held, last] of [
+    ["דנה", dana, "שיעורים שהייתה בהם", "3", d(-10)],
+    ["פרטית", priv, "מפגשים בפרויקט", "1", d(-8)],
+  ]) {
+    await go(page, "/students");
+    await main(page).getByRole("listitem").filter({ hasText: `${t} ${name}` }).getByRole("link").click();
+    await page.waitForURL(`**/students/${id}`);
+    const glance = vis(page.getByRole("region", { name: "במבט אחד" }));
+    const value = (dt: string) => glance.locator("dt", { hasText: dt }).locator("xpath=following-sibling::dd[1]");
+    await expect(value(label)).toHaveText(held);
+    await expect(value(label.startsWith("מפגשים") ? "מפגש אחרון" : "שיעור אחרון")).toHaveText(formatDate(last));
+  }
 });
