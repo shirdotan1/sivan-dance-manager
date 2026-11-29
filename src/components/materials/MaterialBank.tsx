@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MaterialForm } from "@/components/materials/MaterialForm";
 import { KindBadge, MaterialAction, MaterialArtist, MaterialTitle } from "@/components/materials/MaterialText";
@@ -12,11 +13,34 @@ import type { Material, MaterialKind } from "@/lib/types";
 
 type Filter = "all" | MaterialKind;
 
-/** The materials bank: add, filter by kind (all by default), search, edit, delete. */
-export function MaterialBank({ materials, usage }: { materials: Material[]; usage: Record<string, MaterialUse[]> }) {
+type MainOf = Record<string, { href: string; name: string }[]>;
+
+/**
+ * The materials bank: add, filter by kind (all by default), search, edit, delete.
+ * `item` (from ?item=): opened on that material, with its usage list expanded.
+ */
+export function MaterialBank({ materials, usage, mainOf, item }: { materials: Material[]; usage: Record<string, MaterialUse[]>; mainOf: MainOf; item?: string }) {
   const id = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+
+  // Next keeps this page (hidden) with its filter and search: arriving at an
+  // item clears them, or the item could be filtered out. Runs on every arrival.
+  useLayoutEffect(() => {
+    if (!item) return;
+    const frame = requestAnimationFrame(() => {
+      flushSync(() => {
+        setQuery("");
+        setFilter("all");
+      });
+      const card = document.getElementById(`item-${item}`);
+      const list = card?.querySelector<HTMLDetailsElement>("details[data-usage]");
+      if (list) list.open = true;
+      card?.scrollIntoView({ block: "start" });
+      card?.querySelector("h2")?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [item]);
 
   const counts = MATERIAL_KINDS.reduce((m, k) => ({ ...m, [k]: materials.filter((x) => x.kind === k).length }), {} as Record<MaterialKind, number>);
   const q = query.trim().toLowerCase();
@@ -72,6 +96,8 @@ export function MaterialBank({ materials, usage }: { materials: Material[]; usag
         </div>
       </search>
 
+      {item && !materials.some((m) => m.id === item) && <p className="empty-state mb-4">החומר הזה כבר לא נמצא בבנק.</p>}
+
       <p role="status" className="mb-3 text-sm text-muted">
         {visible.length === materials.length ? `${materials.length} חומרים בבנק` : `מוצגים ${visible.length} מתוך ${materials.length} חומרים`}
       </p>
@@ -89,12 +115,12 @@ export function MaterialBank({ materials, usage }: { materials: Material[]; usag
       ) : (
         <ul className="grid gap-4" role="list">
           {visible.map((m) => (
-            <li key={m.id} className="card flex flex-wrap items-start justify-between gap-3">
+            <li key={m.id} id={`item-${m.id}`} className="card flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <p className="mb-1">
                   <KindBadge material={m} />
                 </p>
-                <h2>
+                <h2 tabIndex={-1}>
                   <MaterialTitle material={m} />
                 </h2>
                 {m.kind === "song" ? (
@@ -131,7 +157,7 @@ export function MaterialBank({ materials, usage }: { materials: Material[]; usag
                   onConfirm={() => deleteMaterial(m.id)}
                 />
               </div>
-              <MaterialUsage uses={usage[m.id] ?? []} title={m.title} />
+              <MaterialUsage uses={usage[m.id] ?? []} mainOf={mainOf[m.id] ?? []} title={m.title} />
               <details className="disclosure basis-full">
                 <summary>
                   עריכה<span className="visually-hidden"> של {m.title}</span>
@@ -147,8 +173,8 @@ export function MaterialBank({ materials, usage }: { materials: Material[]; usag
 }
 
 /** "Attached to N lessons and M sessions" (cancelled ones aren't counted), expandable to links. */
-function MaterialUsage({ uses, title }: { uses: MaterialUse[]; title: string }) {
-  if (uses.length === 0) return <p className="basis-full text-sm text-muted">עדיין לא צורף לשיעורים או למפגשים.</p>;
+function MaterialUsage({ uses, mainOf, title }: { uses: MaterialUse[]; mainOf: MainOf[string]; title: string }) {
+  if (uses.length === 0 && mainOf.length === 0) return <p className="basis-full text-sm text-muted">עדיין לא צורף לשיעורים או למפגשים.</p>;
   const active = uses.filter((u) => !u.cancelled);
   const lessons = active.filter((u) => u.kind === "lesson").length;
   const sessions = active.length - lessons;
@@ -157,12 +183,21 @@ function MaterialUsage({ uses, title }: { uses: MaterialUse[]; title: string }) 
     sessions ? (sessions === 1 ? "למפגש אחד" : `ל־${sessions} מפגשים`) : "",
   ].filter(Boolean);
   return (
-    <details className="disclosure basis-full">
+    <details data-usage="" className="disclosure basis-full">
       <summary>
-        צורף {parts.length ? parts.join(" ו") : "לשיעורים מבוטלים בלבד"}
+        {uses.length === 0 ? "חומר מרכזי בפרויקט" : <>צורף {parts.length ? parts.join(" ו") : "לשיעורים מבוטלים בלבד"}</>}
         <span className="visually-hidden"> — {title}</span>
       </summary>
       <ul className="grid gap-1 px-4 pb-3" role="list">
+        {mainOf.map((p) => (
+          <li key={p.href}>
+            <Link href={p.href} className="tap-link text-brand-strong underline underline-offset-4">
+              <span>
+                חומר מרכזי בפרויקט <bdi>{p.name}</bdi>
+              </span>
+            </Link>
+          </li>
+        ))}
         {uses.map((u) => (
           <li key={u.href}>
             <Link href={u.href} className="tap-link text-brand-strong underline underline-offset-4">

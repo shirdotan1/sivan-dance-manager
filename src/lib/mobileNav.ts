@@ -15,7 +15,7 @@ export function destinationOf(pathname: string): Destination {
   const under = (p: string) => pathname === p || pathname.startsWith(`${p}/`);
   if (under("/calendar")) return "calendar";
   if (under("/students")) return "students";
-  return "more"; // spaces, materials, payments
+  return "more"; // spaces, materials, payments, search
 }
 
 export type QuickAddOption = { href: string; label: string };

@@ -98,6 +98,11 @@ export function BottomNav() {
       </Sheet>
 
       <Sheet dialogRef={moreRef} title="עוד">
+        <li>
+          <Link href="/search" className="sheet-item" onClick={close}>
+            חיפוש
+          </Link>
+        </li>
         {[...STUDIOS, PRIVATE_SPACE].map((s) => (
           <li key={s.id}>
             <Link href={`/spaces/${s.id}`} className="sheet-item" onClick={close}>
