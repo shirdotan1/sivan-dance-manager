@@ -1,11 +1,26 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useState } from "react";
-import { StudentLink } from "@/components/StudentLink";
+import { formatShortDate } from "@/lib/format";
+import { STUDENT_SORTS, studentSortHref, type DirectoryStudent, type StudentSort } from "@/lib/studentSort";
 
-type DirectorySpace = { id: string; name: string; students: { id: string; name: string }[] };
+type DirectorySpace = { id: string; name: string; isPrivate: boolean; students: DirectoryStudent[] };
 
-export function StudentDirectory({ spaces }: { spaces: DirectorySpace[] }) {
+/** "3 שיעורים · אחרון 16.11.26" (sessions in the private space). */
+function Numbers({ student, isPrivate }: { student: DirectoryStudent; isPrivate: boolean }) {
+  if (!student.last) return <>{isPrivate ? "עדיין אין מפגשים שהתקיימו" : "עדיין אין שיעורים שהתקיימו"}</>;
+  const n = student.held;
+  return (
+    <>
+      {isPrivate ? (n === 1 ? "מפגש אחד" : `${n} מפגשים`) : n === 1 ? "שיעור אחד" : `${n} שיעורים`} · אחרון{" "}
+      <time dateTime={student.last}>{formatShortDate(student.last)}</time>
+    </>
+  );
+}
+
+/** The students arrive sorted; the name search narrows them and keeps their order. */
+export function StudentDirectory({ spaces, sort }: { spaces: DirectorySpace[]; sort: StudentSort }) {
   const id = useId();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -27,6 +42,15 @@ export function StudentDirectory({ spaces }: { spaces: DirectorySpace[] }) {
           dir="auto"
         />
       </search>
+      {/* The sort is in the URL; the name typed above stays while it changes. */}
+      <nav aria-label="מיון התלמידות" className="mb-4 flex flex-wrap items-center gap-2">
+        <span className="font-medium">מיון לפי</span>
+        {STUDENT_SORTS.map((s) => (
+          <Link key={s.id} href={studentSortHref(s.id)} prefetch={false} scroll={false} className="filter-chip no-underline" aria-current={s.id === sort ? "true" : undefined}>
+            {s.label}
+          </Link>
+        ))}
+      </nav>
       <p role="status" className="visually-hidden">
         {q ? `נמצאו ${shown.reduce((n, s) => n + s.students.length, 0)} תלמידות` : ""}
       </p>
@@ -46,7 +70,12 @@ export function StudentDirectory({ spaces }: { spaces: DirectorySpace[] }) {
             <ul className="divider-list" role="list">
               {s.students.map((st) => (
                 <li key={st.id}>
-                  <StudentLink student={st} className="w-full" />
+                  <Link href={`/students/${st.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 py-1 no-underline hover:bg-brand-soft">
+                    <span className="min-w-0 font-medium wrap-anywhere text-brand-strong underline-offset-4 hover:underline">{st.name}</span>
+                    <span className="text-sm text-muted">
+                      <Numbers student={st} isPrivate={s.isPrivate} />
+                    </span>
+                  </Link>
                 </li>
               ))}
             </ul>
