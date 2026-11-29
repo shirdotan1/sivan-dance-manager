@@ -7,7 +7,7 @@ import type { MaterialKind } from "@/lib/types";
 const DEBOUNCE = 400;
 
 /** Sets an uncontrolled field and tells the form about it (onInput), like typing would. */
-function fill(el: HTMLInputElement | null, value: string) {
+export function fill(el: HTMLInputElement | null, value: string) {
   if (!el) return;
   el.value = value;
   el.dispatchEvent(new Event("input", { bubbles: true }));

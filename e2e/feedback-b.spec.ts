@@ -233,6 +233,24 @@ test("inside a lesson: the suggestion fills title and artist, Enter doesn't add 
   expect(data).toEqual({ kind: "song", artist: "Coldplay", artist_lang: "en" });
 });
 
+for (const how of ["Enter", "the add button (Safari leaves the focus in the field)"]) {
+  test(`inside a lesson: adding without choosing, by ${how}, closes the suggestions`, async ({ page }) => {
+    await standIn(page, [s("Fix You — Coldplay")]);
+    await go(page, "/spaces/new-high-school/lessons/new");
+    const mats = vis(page.getByRole("group", { name: /חומרים בשיעור/ }));
+    const title = mats.getByLabel("שם השיר");
+    const options = mats.getByRole("listbox", { name: "הצעות" }).getByRole("option");
+    await title.fill("Fix Yo");
+    await expect(options).toHaveCount(1);
+    if (how === "Enter") await title.press("Enter");
+    else await mats.getByRole("button", { name: "הוספת החומר" }).evaluate((b: HTMLButtonElement) => b.click()); // a click that moves no focus
+    await expect(mats.getByText("(חדש)")).toHaveCount(1);
+    await expect(title).toHaveValue("");
+    await expect(title).toBeFocused();
+    await expect(options).toHaveCount(0);
+  });
+}
+
 test("a pasted YouTube link: a video's empty title is filled, a typed one is kept; for a song it is only offered", async ({ page }) => {
   const asked = await standIn(page, [], "Artist - Song (Official Video)");
   const form = await bankForm(page);

@@ -5,7 +5,7 @@ import { FieldError } from "@/components/forms/FieldError";
 import { KindPicker } from "@/components/materials/KindPicker";
 import { MaterialLinkField } from "@/components/materials/MaterialLinkField";
 import { KindBadge, MaterialAction, MaterialArtist, MaterialTitle } from "@/components/materials/MaterialText";
-import { SearchLinks, TitleInput, useYouTubeTitle } from "@/components/materials/SongAssist";
+import { fill, SearchLinks, TitleInput, useYouTubeTitle } from "@/components/materials/SongAssist";
 import { guessLang, materialKindLabel, materialLinkError, titleFromLink } from "@/lib/format";
 import type { Material, MaterialKind } from "@/lib/types";
 
@@ -85,7 +85,7 @@ export function MaterialsField({
     setError("");
     setEntries((prev) => [...prev, { kind, title, artist, link, key: crypto.randomUUID() }]);
     setStatus(`${materialKindLabel[kind]} ״${title || titleFromLink(link, kind)}״ נוסף ויישמר גם בבנק החומרים.`);
-    if (titleRef.current) titleRef.current.value = "";
+    fill(titleRef.current, ""); // like typing: the suggestions close too
     if (artistRef.current) artistRef.current.value = "";
     if (linkRef.current) linkRef.current.value = "";
     setNames({ title: "", artist: "" });
