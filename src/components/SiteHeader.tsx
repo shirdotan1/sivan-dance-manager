@@ -24,7 +24,7 @@ export function SiteHeader() {
           השיעורים של סיון
         </Link>
         {!onLogin && (
-        <nav aria-label="ראשי">
+        <nav aria-label="ראשי" className="max-sm:hidden">
           <ul className="flex flex-wrap gap-1">
             {links.map(({ href, label }) => {
               const current =

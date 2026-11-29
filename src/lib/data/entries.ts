@@ -26,7 +26,7 @@ function parseJsonArray(raw: FormDataEntryValue | null): unknown[] {
 }
 
 export type ParsedParticipant = { id: string } | { name: string };
-export type ParsedMaterial = { id: string } | { kind: MaterialKind; title: string; link: string };
+export type ParsedMaterial = { id: string } | { kind: MaterialKind; title: string; artist: string; link: string };
 
 export function parseParticipants(raw: FormDataEntryValue | null): ParsedParticipant[] {
   const out: ParsedParticipant[] = [];
@@ -47,9 +47,10 @@ export function parseMaterials(raw: FormDataEntryValue | null): ParsedMaterial[]
       if (!("kind" in v) || !isMaterialKind(v.kind)) return { error: `סוג החומר ״${title || "ללא שם"}״ לא מוכר. יש לבחור שיר, סרטון, קישור או הערה.` };
       const kind = v.kind;
       const link = "link" in v && typeof v.link === "string" ? v.link.trim() : "";
+      const artist = kind === "song" && "artist" in v && typeof v.artist === "string" ? v.artist.trim().slice(0, 200) : "";
       const linkError = materialLinkError(kind, link);
       if (linkError) return { error: `${materialKindLabel[kind]} ״${title || link}״: ${linkError}` };
-      if (title || link) out.push({ kind, title, link });
+      if (title || link) out.push({ kind, title, artist, link });
     }
   }
   return out;
@@ -103,7 +104,7 @@ export async function resolveMaterials(supabase: Supabase, entries: ParsedMateri
     const title = e.title || titleFromLink(e.link, e.kind);
     const { data, error } = await supabase
       .from("songs")
-      .insert({ kind: e.kind, title, link: e.link || null, title_lang: guessLang(title), artist_lang: "he" })
+      .insert({ kind: e.kind, title, artist: e.artist, link: e.link || null, title_lang: guessLang(title), artist_lang: guessLang(e.artist) })
       .select("id")
       .single();
     if (error) return { error: `שמירת ״${title}״ נכשלה.` };

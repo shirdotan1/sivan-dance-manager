@@ -109,13 +109,6 @@ async function StudioSpaceView({ space }: { space: StudioSpace }) {
           <PoolManager spaceId={space.id} students={pool} />
         </div>
       </section>
-
-      {/* Daily main action within thumb reach on phones. */}
-      <div className="action-bar sm:hidden">
-        <Link href={`/spaces/${space.id}/lessons/new`} className="btn btn-primary w-full">
-          + שיעור חדש
-        </Link>
-      </div>
     </>
   );
 }
@@ -191,12 +184,6 @@ async function PrivateSpaceView({ space }: { space: PrivateSpace }) {
           <PoolManager spaceId={space.id} students={pool} />
         </div>
       </section>
-
-      <div className="action-bar sm:hidden">
-        <Link href={`/spaces/${space.id}/projects/new`} className="btn btn-primary w-full">
-          + פרויקט חדש
-        </Link>
-      </div>
     </>
   );
 }

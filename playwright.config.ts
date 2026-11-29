@@ -41,6 +41,7 @@ export default defineConfig({
       url: `http://localhost:${PORT}/login`,
       reuseExistingServer: true,
       timeout: 240_000,
+      env: { E2E_NO_OUTBOUND: "on" },
     },
     {
       // Same build with per-request fault injection enabled (src/lib/testFaults.ts):
@@ -49,7 +50,7 @@ export default defineConfig({
       url: `http://localhost:${FAULT_PORT}/login`,
       reuseExistingServer: true,
       timeout: 60_000,
-      env: { MEDIA_TEST_FAULTS: "on" },
+      env: { MEDIA_TEST_FAULTS: "on", E2E_NO_OUTBOUND: "on" },
     },
   ],
 });
