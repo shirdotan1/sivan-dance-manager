@@ -596,6 +596,17 @@ export async function getMaterialUsage(): Promise<Record<string, MaterialUse[]>>
   return usage;
 }
 
+/** For each material id: the projects it is the main material of. */
+export async function getMainMaterialProjects(): Promise<Record<string, { href: string; name: string }[]>> {
+  const { supabase } = await requireUser();
+  const { data, error } = await supabase.from("projects").select("id, space_id, name, main_song_id").not("main_song_id", "is", null).order("created_at").order("id");
+  if (error) fail("main materials", error);
+  const out: Record<string, { href: string; name: string }[]> = {};
+  for (const p of data as { id: string; space_id: string; name: string; main_song_id: string }[])
+    (out[p.main_song_id] ??= []).push({ href: `/spaces/${p.space_id}/projects/${p.id}`, name: p.name });
+  return out;
+}
+
 // ---------- Next up (home) ----------
 
 /**

@@ -432,7 +432,7 @@ test("phone: 'עוד' reaches the spaces, bank, payments, export and sign-out; t
   const more = () => bar(page).getByRole("button", { name: "עוד" }).click();
   const sheet = page.getByRole("dialog", { name: "עוד" });
   await more();
-  expect((await sheet.getByRole("listitem").allInnerTexts()).map((t) => t.trim())).toEqual(["תיכון חדש", "סטודיו באלאנס", "שיעורים פרטיים", "בנק חומרים", "תשלומים פתוחים", "ייצוא כל הנתונים", "יציאה"]);
+  expect((await sheet.getByRole("listitem").allInnerTexts()).map((t) => t.trim())).toEqual(["חיפוש", "תיכון חדש", "סטודיו באלאנס", "שיעורים פרטיים", "בנק חומרים", "תשלומים פתוחים", "ייצוא כל הנתונים", "יציאה"]);
   for (const i of await sheet.locator(".sheet-item").all()) expect((await i.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(sheet.getByRole("button", { name: "יציאה" })).toHaveAttribute("type", "submit"); // not pressed: it would end the suite's session
   await page.mouse.click(195, 20); // outside: closes
@@ -458,7 +458,7 @@ test("desktop: no bottom bar, and the header, action bar and page end as before"
   for (const p of PAGES) {
     await go(page, p);
     await expect(page.locator(".bottom-nav")).toBeHidden();
-    await expect(page.getByRole("navigation", { name: "ראשי" }).getByRole("listitem")).toHaveText(["המרחבים שלי", "לוח שנה", "בנק חומרים", "יציאה"]);
+    await expect(page.getByRole("navigation", { name: "ראשי" }).getByRole("listitem")).toHaveText(["המרחבים שלי", "לוח שנה", "בנק חומרים", "חיפוש", "יציאה"]);
     const m = vis(page.locator("main")).last();
     expect(await m.evaluate((e) => [getComputedStyle(e).paddingBottom, getComputedStyle(document.documentElement).scrollPaddingBottom, getComputedStyle(document.body).getPropertyValue("--nav-size")])).toEqual(["40px", "80px", ""]);
     for (const a of await vis(page.locator(".action-bar")).all()) expect(await a.evaluate((e) => getComputedStyle(e).bottom)).toBe("0px");

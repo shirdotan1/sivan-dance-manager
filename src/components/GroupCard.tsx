@@ -1,6 +1,7 @@
 "use client";
 
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { FocusOnHash } from "@/components/FocusOnHash";
 import { GroupForm } from "@/components/GroupForm";
 import { StudentLink } from "@/components/StudentLink";
 import { deleteGroup, updateGroup } from "@/lib/actions/groups";
@@ -9,7 +10,8 @@ import type { Group, Student } from "@/lib/types";
 /** A studio group: color + name + members, with edit and delete. */
 export function GroupCard({ group, pool, members }: { group: Group; pool: Student[]; members: Student[] }) {
   return (
-    <li className="card">
+    <li id={`group-${group.id}`} tabIndex={-1} className="card">
+      <FocusOnHash targetId={`group-${group.id}`} />
       <div className="flex items-start justify-between gap-2">
         <h3 className="flex items-center gap-2">
           <span aria-hidden="true" className="inline-block size-3 shrink-0 rounded-full" style={{ background: group.color }} />

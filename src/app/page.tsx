@@ -25,6 +25,10 @@ export default function HomePage() {
         <p className="text-lg text-muted">לאן נכנסים היום?</p>
       </section>
 
+      <Link href="/search" className="card card-link mb-8 block font-semibold text-brand-strong">
+        חיפוש תלמידה, שיר, הערה או טלפון
+      </Link>
+
       {/* The hero above is static (instant); the cards read the database. */}
       <Suspense fallback={<SpaceCardsSkeleton />}>
         <SpaceCards />

@@ -787,7 +787,8 @@
     background: var(--surface);
     cursor: pointer;
 
-    &:has(:checked) {
+    &:has(:checked),
+    &[aria-current] {
       border-color: var(--brand);
       background: var(--brand-soft);
       font-weight: 600;
