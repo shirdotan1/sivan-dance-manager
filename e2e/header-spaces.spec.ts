@@ -98,6 +98,10 @@ test("closes on Escape, on an outside click, on a second click, when focus leave
   await page.keyboard.press("Enter");
   await page.waitForURL("**/spaces/new-high-school");
   await expect(menu(page)).toBeHidden();
+  // The space she is already in: no navigation, and it still closes.
+  await button(page).click();
+  await link(page, "תיכון חדש").click();
+  await expect(menu(page)).toBeHidden();
   await button(page).click();
   await page.goBack();
   await page.waitForURL("**/materials");
