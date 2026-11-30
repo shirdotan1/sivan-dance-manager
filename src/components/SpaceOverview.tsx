@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { offTheRadar, RADAR_DAYS } from "@/lib/attendance";
-import { getSpaceAttendance } from "@/lib/data/queries";
+import type { SpaceAttendance } from "@/lib/data/queries";
 import { formatDate } from "@/lib/format";
 import { nowInIsrael } from "@/lib/lessonTime";
 import type { Space } from "@/lib/types";
@@ -10,8 +10,7 @@ import type { Space } from "@/lib/types";
  * students with history who were on nothing held in the last 28 days, so
  * Sivan notices and reaches out herself. Nothing is sent to anyone.
  */
-export async function SpaceOverview({ space }: { space: Space }) {
-  const { recordsByStudent } = await getSpaceAttendance(space);
+export function SpaceOverview({ space, attendance: { recordsByStudent } }: { space: Space; attendance: SpaceAttendance }) {
   const gone = offTheRadar(space.students, recordsByStudent, nowInIsrael());
   const what = space.kind === "private" ? "מפגש" : "שיעור";
 
