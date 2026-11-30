@@ -1,7 +1,7 @@
 import "server-only";
 import { formatDate, materialKindLabel, shortTime } from "@/lib/format";
 import { nowInIsrael } from "@/lib/lessonTime";
-import { allRows as all } from "@/lib/paging";
+import { allRows as all, EXACT } from "@/lib/paging";
 import { parseQuery, rank, type Field, type HitGroup, type Searchable } from "@/lib/search";
 import { requireUser } from "@/lib/supabase/server";
 import type { MaterialKind } from "@/lib/types";
@@ -34,7 +34,6 @@ type SessionRow = {
 };
 type GroupRow = { id: string; name: string; space_id: string; spaces: Named };
 
-const EXACT = { count: "exact" } as const;
 /** Uploads not finished yet are never shown, so they are not found either. */
 const captions = (media: Media[]): Field[] =>
   media.filter((m) => !m.storage_key || m.uploaded_at).map((m) => ({ label: "כיתוב מדיה", value: m.caption }));
@@ -47,29 +46,29 @@ export async function searchAll(q: string, space: string): Promise<HitGroup[] | 
   if (query.state !== "ready") return null;
 
   const [students, materials, lessons, sessions, groups, projects] = await Promise.all([
-    all<StudentRow>("students", (a, b) =>
+    all<StudentRow>("search students", (a, b) =>
       supabase.from("students").select("id, name, phone, parent_name, parent_phone, archived_at, space_id, spaces(name)", EXACT).order("id").range(a, b)),
-    all<MaterialRow>("materials", (a, b) =>
+    all<MaterialRow>("search materials", (a, b) =>
       supabase
         .from("songs")
         .select("id, kind, title, artist, note, lesson_songs(lessons(space_id)), session_songs(sessions(projects(space_id))), projects(space_id)", EXACT)
         .order("id")
         .range(a, b)),
-    all<LessonRow>("lessons", (a, b) =>
+    all<LessonRow>("search lessons", (a, b) =>
       supabase
         .from("lessons")
         .select("id, space_id, date, time, notes, cancelled_at, spaces(name), groups(name), lesson_participants(students(name)), media_items(caption, storage_key, uploaded_at)", EXACT)
         .order("id")
         .range(a, b)),
     // A session's participants are its payment rows (PM ruling), so a former project member is still found.
-    all<SessionRow>("sessions", (a, b) =>
+    all<SessionRow>("search sessions", (a, b) =>
       supabase
         .from("sessions")
         .select("id, date, time, notes, projects(id, name, space_id, spaces(name)), session_payments(students(name)), media_items(caption, storage_key, uploaded_at)", EXACT)
         .order("id")
         .range(a, b)),
-    all<GroupRow>("groups", (a, b) => supabase.from("groups").select("id, name, space_id, spaces(name)", EXACT).order("id").range(a, b)),
-    all<GroupRow>("projects", (a, b) => supabase.from("projects").select("id, name, space_id, spaces(name)", EXACT).order("id").range(a, b)),
+    all<GroupRow>("search groups", (a, b) => supabase.from("groups").select("id, name, space_id, spaces(name)", EXACT).order("id").range(a, b)),
+    all<GroupRow>("search projects", (a, b) => supabase.from("projects").select("id, name, space_id, spaces(name)", EXACT).order("id").range(a, b)),
   ]);
 
   const studentRows: Searchable[] = students.map((s) => ({
