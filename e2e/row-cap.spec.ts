@@ -24,6 +24,29 @@ test("paging: reads again when rows change between pages, and never returns a pa
   // A row removed after the first page: without reading again, one row would be skipped.
   let calls = 0;
   expect(await allRows("x", async (from, to) => page(++calls === 1 ? table : table.slice(1), from, to))).toEqual(table.slice(1));
+  // One row removed and another added after the first page: the same count, but row 1000 would be skipped.
+  const swapped = [...table.slice(1), 9999];
+  calls = 0;
+  expect(await allRows("x", async (from, to) => page(++calls === 1 ? table : swapped, from, to))).toEqual(swapped);
+  // Replaced before every read, always the same count: fails.
+  calls = 0;
+  await expect(allRows("x", async (from, to) => {
+    if (!from) calls++;
+    return page(table.map((v) => v + calls * 10_000), from, to);
+  })).rejects.toThrow("kept changing");
+  // Nested rows have no fixed order: a different order is not a change.
+  calls = 0;
+  const nested = async (from: number, to: number) => {
+    const flip = ++calls > 3;
+    const rows = table.map((id) => ({ id, in: flip ? [{ a: 2 }, { a: 1 }] : [{ a: 1 }, { a: 2 }] }));
+    return { data: rows.slice(from, to + 1), count: rows.length, error: null };
+  };
+  expect(await allRows("x", nested)).toHaveLength(2350);
+  expect(calls, "two full reads of three pages").toBe(6);
+  // One page is one statement: read once.
+  calls = 0;
+  expect(await allRows("x", async (from, to) => (calls++, page(table.slice(0, 1000), from, to)))).toHaveLength(1000);
+  expect(calls).toBe(1);
   // Always changing: fails.
   let n = 0;
   await expect(allRows("x", async (from, to) => ({ ...page(table, from, to), count: table.length + n++ }))).rejects.toThrow("kept changing");
