@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { deleteEventFiles } from "@/lib/data/media";
 import { requireUser } from "@/lib/supabase/server";
 import { field, fields, type ActionState } from "@/lib/actions/result";
+import { allRows, EXACT } from "@/lib/paging";
 import { nextColor } from "@/lib/data/colors";
 
 const SPACE = "private-lessons";
@@ -48,9 +49,11 @@ export async function saveProject(projectId: string | null, _prev: ActionState, 
 export async function deleteProject(projectId: string): Promise<{ error: string } | void> {
   const { supabase } = await requireUser();
   // Its sessions are deleted by cascade: their stored files must go first.
-  const { data: sessions, error: listError } = await supabase.from("sessions").select("id").eq("project_id", projectId);
-  if (listError) return { error: "מחיקת הפרויקט נכשלה. כדאי לנסות שוב." };
-  const files = await deleteEventFiles((sessions ?? []).map((s) => ({ kind: "session" as const, id: s.id as string })));
+  const sessions = await allRows<{ id: string }>("project sessions", (a, b) =>
+    supabase.from("sessions").select("id", EXACT).eq("project_id", projectId).order("id").range(a, b),
+  ).catch(() => null);
+  if (!sessions) return { error: "מחיקת הפרויקט נכשלה. כדאי לנסות שוב." };
+  const files = await deleteEventFiles(sessions.map((s) => ({ kind: "session" as const, id: s.id })));
   if (!files.ok) return { error: files.error };
   const { error } = await supabase.from("projects").delete().eq("id", projectId);
   if (error) return { error: "הקבצים נמחקו, אבל מחיקת הפרויקט נכשלה. כדאי לנסות שוב." };

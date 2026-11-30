@@ -57,9 +57,16 @@ async function present(t, rows) {
   const ids = [...new Set(rows.map((r) => r[first]))];
   const found = new Set();
   for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await sb.from(t).select(PK[t] ? PK[t].join(",") : "id").in(first, ids.slice(i, i + 200));
-    if (error) throw new Error(`${t} read: ${error.message}`);
-    for (const r of data) found.add(keyOf(t, r));
+    // Page by page: one answer is cut short at the API's row limit, and a link table has many rows per id.
+    for (let from = 0, total = 1; from < total; ) {
+      const q = sb.from(t).select(PK[t] ? PK[t].join(",") : "id", { count: "exact" }).in(first, ids.slice(i, i + 200));
+      const { data, count, error } = await (PK[t] ?? ["id"]).reduce((x, k) => x.order(k), q).range(from, from + 999);
+      if (error || count === null) throw new Error(`${t} read: ${error?.message ?? "no count"}`);
+      if (count > from && !data.length) throw new Error(`${t} read: ${from} of ${count} rows`);
+      for (const r of data) found.add(keyOf(t, r));
+      from += data.length;
+      total = count;
+    }
   }
   const wanted = new Set(rows.map((r) => keyOf(t, r)));
   return new Set([...found].filter((k) => wanted.has(k)));
@@ -83,9 +90,25 @@ console.log(`export: ${file} | app ${doc.app ?? "?"} | format ${doc.format ?? "?
   note("spaces", "compare", error ? error.message : missing.length ? `missing in test: ${missing.join(", ")}` : `${exported.length}/${exported.length} exist`, !error && !missing.length);
 }
 
+/*
+ * Is the file whole? Against the source database's own counts. An older
+ * export has none: a table with exactly 1,000 rows there was most likely cut
+ * at the API's row limit, so it can't pass as a full backup.
+ */
+let whole = true;
+for (const t of ["spaces", ...ORDER]) {
+  const got = tables[t]?.length;
+  const pass = doc.sourceCounts ? got === doc.sourceCounts[t] : got !== 1000;
+  if (pass) continue;
+  whole = false;
+  note(t, "whole file", doc.sourceCounts ? `${got ?? "no"} rows in the file, ${doc.sourceCounts[t] ?? "no count"} in the source` : "exactly 1000 rows and no source count: probably cut short", false);
+}
+if (whole) note("—", "whole file", doc.sourceCounts ? "every table matches the source's counts" : "older export without source counts; no table at the row limit", true);
+
 /** Every batch that was actually inserted (table + its rows) — undone exactly, even after a mid-table failure. */
 const inserted = [];
 try {
+  if (!whole) throw new Error("not whole");
   // Collisions first: restoring must not overwrite anything.
   for (const t of ORDER) {
     const rows = tables[t] ?? [];
@@ -118,7 +141,7 @@ try {
     note(t, "insert + verify", `${got.size}/${rows.length} rows present`, got.size === rows.length);
   }
 } catch (e) {
-  if (!["collision"].includes(e.message)) note("—", "restore", `stopped: ${e.message}`, false);
+  if (!["collision", "not whole"].includes(e.message)) note("—", "restore", `stopped: ${e.message}`, false);
 } finally {
   // Undo: delete exactly the inserted batches, last first (children before
   // parents), then verify per table that none of them is left.

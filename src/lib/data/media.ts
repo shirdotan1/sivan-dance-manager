@@ -1,6 +1,7 @@
 import "server-only";
 import { after } from "next/server";
 import { getMediaAccess, isSignedIn } from "@/lib/auth/access";
+import { allRows, EXACT } from "@/lib/paging";
 import { testFault } from "@/lib/testFaults";
 import {
   abortMultipart,
@@ -294,8 +295,10 @@ export async function getDownloadUrl(mediaId: string) {
 export async function getMediaUsage() {
   const { supabase, signedIn } = await isSignedIn();
   if (!signedIn) return 0;
-  const { data } = await supabase.from("media_items").select("size_bytes").not("uploaded_at", "is", null);
-  return (data ?? []).reduce((sum, r) => sum + Number(r.size_bytes ?? 0), 0);
+  const data = await allRows<{ size_bytes: number | null }>("media usage", (a, b) =>
+    supabase.from("media_items").select("size_bytes", EXACT).not("uploaded_at", "is", null).order("id").range(a, b),
+  ).catch(() => []); // the usage line never takes the lesson page down
+  return data.reduce((sum, r) => sum + Number(r.size_bytes ?? 0), 0);
 }
 
 // ---------- Event deletion & cleanup ----------

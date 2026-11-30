@@ -10,7 +10,7 @@ import { headers } from "next/headers";
  * Lets tests prove that a failed write fails the action and is reported.
  */
 export type TestFault = "deletePrefix" | "startMultipart" | "headAsHtml" | "mediaRowDelete" | "groupMembersDelete" | "renewal"
-  | "songLookup";
+  | "songLookup" | "exportShort";
 
 /** The e2e servers (E2E_NO_OUTBOUND=on with a test bucket) never call the song services. */
 export const noOutbound = () => process.env.E2E_NO_OUTBOUND === "on" && /test/i.test(process.env.R2_BUCKET_NAME ?? "");

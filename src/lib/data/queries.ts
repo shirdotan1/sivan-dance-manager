@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { addDays, nowTimeIsrael, shortTime, todayIso } from "@/lib/format";
 import { hasStarted, nowInIsrael, tookPlace } from "@/lib/lessonTime";
 import type { Participation } from "@/lib/attendance";
+import { allRows, EXACT } from "@/lib/paging";
 import { NEUTRAL_COLOR } from "@/lib/palette";
 import type {
   Project,
@@ -189,19 +190,22 @@ export async function getSpace(id: string): Promise<Space | undefined> {
 
 export async function getLessonsForSpace(spaceId: string): Promise<Lesson[]> {
   const { supabase } = await requireUser();
-  const { data, error } = await supabase.from("lessons").select(LESSON_SELECT).eq("space_id", spaceId);
-  if (error) fail("lessons", error);
-  return (data as unknown as LessonRow[]).map(mapLesson).sort(byDateDesc);
+  const data = await allRows<LessonRow>("lessons", (a, b) =>
+    supabase.from("lessons").select(LESSON_SELECT, EXACT).eq("space_id", spaceId).order("id").range(a, b),
+  );
+  return data.map(mapLesson).sort(byDateDesc);
 }
 
 /** Lessons that took place, per space (home page) — the shared rule in src/lib/lessonTime.ts. */
 export async function getLessonCounts(): Promise<Record<string, number>> {
   const { supabase } = await requireUser();
   const now = nowInIsrael();
-  const { data, error } = await supabase.from("lessons").select("space_id, date, time, cancelled_at").lte("date", now.date);
-  if (error) fail("lesson counts", error);
+  type Row = { space_id: string; date: string; time: string; cancelled_at: string | null };
+  const data = await allRows<Row>("lesson counts", (a, b) =>
+    supabase.from("lessons").select("space_id, date, time, cancelled_at", EXACT).lte("date", now.date).order("id").range(a, b),
+  );
   const counts: Record<string, number> = {};
-  for (const r of data as { space_id: string; date: string; time: string; cancelled_at: string | null }[]) {
+  for (const r of data) {
     if (tookPlace({ date: r.date, time: r.time, cancelled: Boolean(r.cancelled_at) }, now)) counts[r.space_id] = (counts[r.space_id] ?? 0) + 1;
   }
   return counts;
@@ -237,9 +241,10 @@ export async function getProject(projectId: string): Promise<Project | undefined
 
 export async function getMaterials(): Promise<Material[]> {
   const { supabase } = await requireUser();
-  const { data, error } = await supabase.from("songs").select(MATERIAL_SELECT).order("created_at").order("id");
-  if (error) fail("songs", error);
-  return (data as unknown as MaterialRow[]).map(mapMaterial);
+  const data = await allRows<MaterialRow>("songs", (a, b) =>
+    supabase.from("songs").select(MATERIAL_SELECT, EXACT).order("created_at").order("id").range(a, b),
+  );
+  return data.map(mapMaterial);
 }
 
 export async function getMaterial(id: string | undefined): Promise<Material | undefined> {
@@ -341,19 +346,23 @@ export interface OpenPayment {
 /** Every unpaid payment across all projects, oldest session first. */
 export async function getOpenPayments(): Promise<OpenPayment[]> {
   const { supabase } = await requireUser();
-  const { data, error } = await supabase
-    .from("session_payments")
-    .select("amount, student_id, students(name), sessions(id, date, time, projects(id, name, color))")
-    .eq("paid", false)
-    .gt("amount", 0);
-  if (error) fail("open payments", error);
   type Row = {
     amount: number;
     student_id: string;
     students: { name: string } | null;
     sessions: { id: string; date: string; time: string; projects: { id: string; name: string; color: string } | null } | null;
   };
-  return (data as unknown as Row[])
+  const data = await allRows<Row>("open payments", (a, b) =>
+    supabase
+      .from("session_payments")
+      .select("amount, student_id, students(name), sessions(id, date, time, projects(id, name, color))", EXACT)
+      .eq("paid", false)
+      .gt("amount", 0)
+      .order("session_id")
+      .order("student_id")
+      .range(a, b),
+  );
+  return data
     .filter((r) => r.sessions?.projects)
     .map((r) => ({
       sessionId: r.sessions!.id,
@@ -408,14 +417,6 @@ export async function getStudentCard(studentId: string): Promise<StudentCard | u
   // list after the lesson). Sessions: her session_payments rows — the same
   // rows as the open-payments page (PM ruling 25.11: "sessions in the project";
   // a former project member keeps hers). Projects: her current projects.
-  const [groups, lessons, projects, payments] = await Promise.all([
-    supabase.from("group_members").select("groups(id, name, color)").eq("student_id", studentId),
-    supabase.from("lesson_participants").select("lessons(id, space_id, date, time, cancelled_at, group_id, groups(name, color))").eq("student_id", studentId),
-    supabase.from("project_participants").select("projects(id, name, color)").eq("student_id", studentId),
-    supabase.from("session_payments").select("amount, paid, sessions(id, date, time, projects(id, name, color))").eq("student_id", studentId),
-  ]);
-  for (const r of [groups, lessons, projects, payments]) if (r.error) fail("student card", r.error);
-
   type G = { groups: { id: string; name: string; color: string } | null };
   type L = {
     lessons: {
@@ -434,6 +435,28 @@ export async function getStudentCard(studentId: string): Promise<StudentCard | u
     paid: boolean;
     sessions: { id: string; date: string; time: string; projects: { id: string; name: string; color: string } | null } | null;
   };
+  const [groups, lessons, projects, payments] = await Promise.all([
+    supabase.from("group_members").select("groups(id, name, color)").eq("student_id", studentId),
+    allRows<L>("student card lessons", (a, b) =>
+      supabase
+        .from("lesson_participants")
+        .select("lessons(id, space_id, date, time, cancelled_at, group_id, groups(name, color))", EXACT)
+        .eq("student_id", studentId)
+        .order("lesson_id")
+        .range(a, b),
+    ),
+    supabase.from("project_participants").select("projects(id, name, color)").eq("student_id", studentId),
+    allRows<Pay>("student card sessions", (a, b) =>
+      supabase
+        .from("session_payments")
+        .select("amount, paid, sessions(id, date, time, projects(id, name, color))", EXACT)
+        .eq("student_id", studentId)
+        .order("session_id")
+        .range(a, b),
+    ),
+  ]);
+  for (const r of [groups, projects]) if (r.error) fail("student card", r.error);
+
   const newestFirst = <T extends { date: string; time: string }>(a: T, b: T) => (a.date + a.time < b.date + b.time ? 1 : -1);
   const projectRows = (projects.data as unknown as P[]).flatMap((r) => (r.projects ? [r.projects] : []));
 
@@ -450,7 +473,7 @@ export async function getStudentCard(studentId: string): Promise<StudentCard | u
       spaceKind: space?.kind ?? "studio",
     },
     groups: (groups.data as unknown as G[]).flatMap((r) => (r.groups ? [r.groups] : [])),
-    lessons: (lessons.data as unknown as L[])
+    lessons: lessons
       .flatMap((r) => (r.lessons ? [r.lessons] : []))
       .map((l) => ({
         id: l.id,
@@ -463,7 +486,7 @@ export async function getStudentCard(studentId: string): Promise<StudentCard | u
         ...(l.cancelled_at ? { cancelled: true } : {}),
       }))
       .sort(newestFirst),
-    sessions: (payments.data as unknown as Pay[])
+    sessions: payments
       .flatMap((r) => (r.sessions?.projects ? [{ ...r, session: r.sessions, project: r.sessions.projects }] : []))
       .map(({ amount, paid, session, project }) => ({
         id: session.id,
@@ -496,19 +519,22 @@ export async function getSpaceAttendance(space: Space): Promise<{
   const add = (studentId: string, r: Participation) => recordsByStudent.set(studentId, [...(recordsByStudent.get(studentId) ?? []), r]);
 
   if (space.kind === "studio") {
-    const { data, error } = await supabase
-      .from("lessons")
-      .select("id, date, time, cancelled_at, group_id, groups(name), lesson_participants(student_id)")
-      .eq("space_id", space.id);
-    if (error) fail("space attendance", error);
     type R = { id: string; date: string; time: string; cancelled_at: string | null; group_id: string | null; groups: { name: string } | null; lesson_participants: { student_id: string }[] };
-    const events = (data as unknown as R[]).map((l) => ({
+    const data = await allRows<R>("space attendance", (a, b) =>
+      supabase
+        .from("lessons")
+        .select("id, date, time, cancelled_at, group_id, groups(name), lesson_participants(student_id)", EXACT)
+        .eq("space_id", space.id)
+        .order("id")
+        .range(a, b),
+    );
+    const events = data.map((l) => ({
       id: l.id,
       date: l.date,
       time: shortTime(l.time),
       ...(l.cancelled_at ? { cancelled: true } : {}),
     }));
-    for (const l of data as unknown as R[]) {
+    for (const l of data) {
       for (const { student_id } of l.lesson_participants) {
         add(student_id, {
           eventId: l.id,
@@ -523,19 +549,20 @@ export async function getSpaceAttendance(space: Space): Promise<{
     return { events, recordsByStudent };
   }
 
-  const { data, error } = await supabase
-    .from("projects")
-    .select("id, name, sessions(id, date, time, session_payments(student_id))")
-    .eq("space_id", space.id);
-  if (error) fail("space attendance", error);
-  type R = { id: string; name: string; sessions: { id: string; date: string; time: string; session_payments: { student_id: string }[] }[] };
-  const events: { id: string; date: string; time: string }[] = [];
-  for (const p of data as unknown as R[]) {
-    for (const se of p.sessions) {
-      events.push({ id: se.id, date: se.date, time: shortTime(se.time) });
-      for (const { student_id } of se.session_payments) {
-        add(student_id, { eventId: se.id, kind: "session", date: se.date, time: shortTime(se.time), bucketId: p.id, bucketName: p.name });
-      }
+  type R = { id: string; date: string; time: string; projects: { id: string; name: string }; session_payments: { student_id: string }[] };
+  // Sessions are read directly, not nested in their projects: nested rows are cut short too.
+  const data = await allRows<R>("space attendance", (a, b) =>
+    supabase
+      .from("sessions")
+      .select("id, date, time, projects!inner(id, name, space_id), session_payments(student_id)", EXACT)
+      .eq("projects.space_id", space.id)
+      .order("id")
+      .range(a, b),
+  );
+  const events = data.map((se) => ({ id: se.id, date: se.date, time: shortTime(se.time) }));
+  for (const se of data) {
+    for (const { student_id } of se.session_payments) {
+      add(student_id, { eventId: se.id, kind: "session", date: se.date, time: shortTime(se.time), bucketId: se.projects.id, bucketName: se.projects.name });
     }
   }
   return { events, recordsByStudent };
@@ -557,18 +584,30 @@ export interface MaterialUse {
 /** For each song id: the lessons and sessions it is attached to, newest first. */
 export async function getMaterialUsage(): Promise<Record<string, MaterialUse[]>> {
   const { supabase } = await requireUser();
-  const [ls, ss] = await Promise.all([
-    supabase.from("lesson_songs").select("song_id, lessons(id, space_id, date, time, cancelled_at, spaces(name), groups(name))"),
-    supabase.from("session_songs").select("song_id, sessions(id, date, time, projects(id, name, spaces(name)))"),
-  ]);
-  if (ls.error) fail("song usage (lessons)", ls.error);
-  if (ss.error) fail("song usage (sessions)", ss.error);
   type L = { song_id: string; lessons: { id: string; space_id: string; date: string; time: string; cancelled_at: string | null; spaces: { name: string } | null; groups: { name: string } | null } | null };
   type S = { song_id: string; sessions: { id: string; date: string; time: string; projects: { id: string; name: string; spaces: { name: string } | null } | null } | null };
+  const [ls, ss] = await Promise.all([
+    allRows<L>("song usage (lessons)", (a, b) =>
+      supabase
+        .from("lesson_songs")
+        .select("song_id, lessons(id, space_id, date, time, cancelled_at, spaces(name), groups(name))", EXACT)
+        .order("lesson_id")
+        .order("song_id")
+        .range(a, b),
+    ),
+    allRows<S>("song usage (sessions)", (a, b) =>
+      supabase
+        .from("session_songs")
+        .select("song_id, sessions(id, date, time, projects(id, name, spaces(name)))", EXACT)
+        .order("session_id")
+        .order("song_id")
+        .range(a, b),
+    ),
+  ]);
   const now = nowInIsrael();
   const usage: Record<string, MaterialUse[]> = {};
   const add = (id: string, u: MaterialUse) => (usage[id] ??= []).push(u);
-  for (const r of ls.data as unknown as L[]) {
+  for (const r of ls) {
     if (!r.lessons) continue;
     const l = r.lessons;
     add(r.song_id, {
@@ -580,7 +619,7 @@ export async function getMaterialUsage(): Promise<Record<string, MaterialUse[]>>
       label: l.groups?.name ? `${l.groups.name} · ${l.spaces?.name ?? ""}` : (l.spaces?.name ?? "שיעור"),
     });
   }
-  for (const r of ss.data as unknown as S[]) {
+  for (const r of ss) {
     if (!r.sessions?.projects) continue;
     const s = r.sessions;
     add(r.song_id, {
