@@ -42,7 +42,7 @@ test("a time change is anchored on the slot: renewal beyond the 8-week horizon c
   const s = await slot("20", 1);
   const from = s.occ[1].series_date;
   const { r } = await apply({ seriesId: s.id, kind: "time", from, time: `${TEST_CORE_HOUR}:25` });
-  expect(r.ok).toBe(true);
+  expect(r.ok, JSON.stringify(r)).toBe(true);
   if (!r.ok) return;
   const { data: old } = await sb.from("lesson_series").select("stops_on").eq("id", s.id).single();
   expect(old!.stops_on).toBe(from);
@@ -62,7 +62,7 @@ test("condition: protected and cancelled occurrences move to the new slot; prote
   await sb.from("lessons").update({ time: `${TEST_CORE_HOUR}:35`, time_overridden: true }).eq("id", protectedOcc.id);
   await sb.from("lessons").update({ cancelled_at: new Date().toISOString() }).eq("id", cancelledOcc.id);
   const { plan, r } = await apply({ seriesId: s.id, kind: "time", from: protectedOcc.series_date, time: `${TEST_CORE_HOUR}:40` });
-  expect(r.ok).toBe(true);
+  expect(r.ok, JSON.stringify(r)).toBe(true);
   if (!r.ok) return;
   expect(plan.protectedTime.map((x) => x.id)).toEqual([protectedOcc.id]);
   expect(plan.cancelled.map((x) => x.id)).toEqual([cancelledOcc.id]);
@@ -115,7 +115,7 @@ test("a day change removes only untouched envelopes, keeps content/moved/cancell
   await sb.from("lesson_participants").insert({ lesson_id: s.occ[5].id, student_id: st!.id });
   const newWeekday = (s.weekday + 1) % 7;
   const { plan, r } = await apply({ seriesId: s.id, kind: "day", from: withNotes.series_date, weekday: newWeekday, time: `${TEST_CORE_HOUR}:10` });
-  expect(r.ok).toBe(true);
+  expect(r.ok, JSON.stringify(r)).toBe(true);
   if (!r.ok) return;
   expect(plan.keep.map((k) => [k.id, k.why]).sort()).toEqual(
     [[withNotes.id, "content"], [moved.id, "moved"], [cancelled.id, "cancelled"], [s.occ[5].id, "content"]].sort(),
@@ -156,7 +156,7 @@ test("stopping a slot keeps every existing occurrence and creates nothing from t
   const s = await slot("25", 0);
   const from = s.occ[2].series_date;
   const { r } = await apply({ seriesId: s.id, kind: "stop", from });
-  expect(r.ok).toBe(true);
+  expect(r.ok, JSON.stringify(r)).toBe(true);
   expect((await occOf(s.id)).map((o) => o.id)).toEqual(s.occ.map((o) => o.id)); // all kept
   await renewSeries(sb, [SPACE], undefined, [s.id], { from: addDays(todayIL(), 57), to: addDays(todayIL(), 90) });
   expect((await occOf(s.id)).length).toBe(s.occ.length); // nothing new from the date

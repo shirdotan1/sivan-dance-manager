@@ -3,6 +3,7 @@ import {
   DeleteObjectsCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
+  type ListMultipartUploadsCommandOutput,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -62,13 +63,20 @@ export async function putObject(key: string, body: Buffer | string = "x") {
 /** Multipart uploads still open under a prefix (should be none after a cancel). */
 export async function openUploads(prefix: string) {
   const { client, Bucket } = testBucket();
-  const out = await client.send(new ListMultipartUploadsCommand({ Bucket, Prefix: prefix }));
-  return (out.Uploads ?? []).map((u) => ({ key: u.Key!, uploadId: u.UploadId! }));
+  const uploads: { key: string; uploadId: string }[] = [];
+  let next: { KeyMarker?: string; UploadIdMarker?: string } | undefined = {};
+  while (next) {
+    const out: ListMultipartUploadsCommandOutput = await client.send(new ListMultipartUploadsCommand({ Bucket, Prefix: prefix, ...next }));
+    uploads.push(...(out.Uploads ?? []).map((u) => ({ key: u.Key!, uploadId: u.UploadId! })));
+    next = out.IsTruncated ? { KeyMarker: out.NextKeyMarker, UploadIdMarker: out.NextUploadIdMarker } : undefined;
+  }
+  return uploads;
 }
 
-export async function abortUploads(prefix: string) {
+/** Aborts the open uploads under a prefix whose key is `only`'s. */
+export async function abortUploads(prefix: string, only: (key: string) => boolean) {
   const { client, Bucket } = testBucket();
-  const open = await openUploads(prefix);
+  const open = (await openUploads(prefix)).filter((u) => only(u.key));
   for (const u of open) await client.send(new AbortMultipartUploadCommand({ Bucket, Key: u.key, UploadId: u.uploadId }));
   return open.length;
 }
