@@ -1,4 +1,4 @@
-import { SEED, TAG, db } from "./support/env";
+import { RENAMED, SEED, TAG, db } from "./support/env";
 import { expect, expectNoOverflow, go, main, test, vis } from "./support/fixtures";
 import type { Page } from "@playwright/test";
 
@@ -50,7 +50,7 @@ test("rename refused when the name is shared by an active + a removed student", 
 
 test("FINAL-2: a renamed student shows the new name across her history", async ({ page }, info) => {
   const sb = await db();
-  const newName = `שונה-אוטו ${info.project.name}|${SEED.student.name}`;
+  const newName = `${RENAMED} ${info.project.name}|${SEED.student.name}`;
   try {
     let form = await openEdit(page, SEED.student.id);
     await form.getByLabel(/^שם( \*)?$/).fill(newName);

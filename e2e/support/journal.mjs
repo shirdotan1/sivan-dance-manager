@@ -13,6 +13,11 @@ import path from "node:path";
 /** The Supabase TEST project. */
 export const TEST_PROJECT_REF = "gapprimwuxufzdjcnwwm";
 
+/** The test project's address, whole: a look-alike host or plain http is another project. @param {string | undefined} url */
+export function isTestProject(url) {
+  return URL.canParse(url ?? "") && new URL(url ?? "").origin === `https://${TEST_PROJECT_REF}.supabase.co`;
+}
+
 /** Tables with an id of their own. Link tables go with their parents. */
 export const JOURNALED = ["students", "groups", "songs", "lesson_series", "lessons", "projects", "sessions", "media_items"];
 
@@ -64,8 +69,8 @@ function parse(files) {
 
 /**
  * `base`, with every insert into a journaled table recorded before it is sent.
- * Refuses to write to any Supabase project but the test one, and refuses an
- * insert it can't record.
+ * Refuses any request to a Supabase project but the test one, and an insert
+ * it can't record.
  * @param {typeof fetch} base
  * @returns {typeof fetch}
  */
@@ -73,9 +78,11 @@ export function journalFetch(base) {
   return async function (input, init) {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    // Anything that is Supabase's (by path or host), sign-in and reads included. The rest is files and song services.
+    const supabase = /^\/(rest|auth|storage|realtime|functions|graphql)\/v1(\/|$)/.test(url.pathname) || /supabase/i.test(url.hostname);
+    if (supabase && !isTestProject(url.href)) throw new Error(`E2E journal: request refused, ${url.host} is not the test project.`);
     const rest = url.pathname.match(/^\/rest\/v1\/(.+)$/);
     if (!rest || method === "GET" || method === "HEAD") return base(input, init);
-    if (url.hostname !== `${TEST_PROJECT_REF}.supabase.co`) throw new Error(`E2E journal: write refused, ${url.hostname} is not the test project.`);
     const table = rest[1];
     if (method !== "POST" || !JOURNALED.includes(table)) return base(input, init);
 

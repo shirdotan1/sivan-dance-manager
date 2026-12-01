@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { SEED, TAG, TEST_CORE_HOUR, assertNoForeignRows, cleanup, db, foreignRows, unjournaledDb } from "./support/env";
+import { RENAMED, SEED, TAG, TEST_CORE_HOUR, assertNoForeignRows, assertTestEnvironment, cleanup, db, foreignRows, unjournaledDb } from "./support/env";
 import { expect, go, main, submit, test, vis } from "./support/fixtures";
 import { JOURNALED, TEST_PROJECT_REF, isRecorded, journalFetch, record } from "./support/journal.mjs";
 import { PNG } from "./support/media";
@@ -154,19 +154,36 @@ test("the journal refuses: another project, a merging upsert, a body it can't re
   for (const method of ["POST", "PATCH", "DELETE"]) await expect(f(other, { method, body: "{}" })).rejects.toThrow("not the test project");
   await expect(f(`${REST}/students`, { method: "POST", body: "{}", headers: { Prefer: "resolution=merge-duplicates" } })).rejects.toThrow("merging");
   await expect(f(`${REST}/students`, { method: "POST", body: new Blob(["{}"]) })).rejects.toThrow("can't be recorded");
+  // Look-alikes of the test project, whatever the request: a sign-in would send them the password.
+  for (const base of [`https://${TEST_PROJECT_REF}.supabase.co.attacker.invalid`, `https://${TEST_PROJECT_REF}.attacker.invalid`, `http://${TEST_PROJECT_REF}.supabase.co`])
+    for (const [path, method] of [["/auth/v1/token", "POST"], ["/rest/v1/students", "GET"], ["/rest/v1/students", "POST"]])
+      await expect(f(base + path, { method, body: method === "GET" ? undefined : "{}" }), base + path).rejects.toThrow("not the test project");
   expect(calls).toBe(0);
+  await f("https://files.example/bucket/key", { method: "PUT", body: "x" }); // not Supabase's: passes
+  await f(`https://${TEST_PROJECT_REF}.supabase.co/auth/v1/token`, { method: "POST", body: "{}" });
+  expect(calls).toBe(2);
   const load = (url: string) =>
     spawnSync("node", ["--import", "./e2e/support/journal-preload.mjs", "-e", "0"], { env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: url }, encoding: "utf8" });
   expect(load("https://aaaaaaaaaaaaaaaaaaaa.supabase.co").status).not.toBe(0);
+  expect(load(`https://${TEST_PROJECT_REF}.supabase.co.attacker.invalid`).status).not.toBe(0);
+  const real = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  try {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = `https://${TEST_PROJECT_REF}.supabase.co.attacker.invalid`;
+    expect(assertTestEnvironment).toThrow("not the test project");
+  } finally {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = real;
+  }
   expect(load(`https://${TEST_PROJECT_REF}.supabase.co`).status).toBe(0);
 });
 
+/** A journal of these ids only, instead of the run's own. */
+function journal(ids: Record<string, string[]>) {
+  const j = { finished: false, ids: { ...Object.fromEntries(JOURNALED.map((t) => [t, [] as string[]])), ...ids }, done: () => void (j.finished = true) };
+  return j;
+}
+
 test("cleanup refuses a seed row and keeps the journal; a failed delete keeps it too", async () => {
   const sb = await db();
-  const journal = (ids: Record<string, string[]>) => {
-    const j = { finished: false, ids: { ...Object.fromEntries(JOURNALED.map((t) => [t, [] as string[]])), ...ids }, done: () => void (j.finished = true) };
-    return j;
-  };
   const seed = journal({ students: [SEED.student.id] });
   await expect(cleanup(sb, seed)).rejects.toThrow("seed row");
   expect(await exists("students", SEED.student.id)).toBe(true);
@@ -174,6 +191,81 @@ test("cleanup refuses a seed row and keeps the journal; a failed delete keeps it
   const broken = journal({ songs: ["not-a-uuid"] });
   await expect(cleanup(sb, broken)).rejects.toThrow("delete songs");
   expect(broken.finished).toBe(false);
+});
+
+test("a recorded parent with a child no journal knows: nothing is deleted, and the child's id is given", async () => {
+  test.setTimeout(120_000);
+  const sb = await db();
+  const ids = await tree(sb, "ילד-זר", "54"); // journaled: the run's own cleanup takes it all
+  const only = (...tables: string[]) => Object.fromEntries(tables.map((t) => [t, [ids[t]]]));
+  for (const [recorded, child] of [[["projects"], "sessions"], [["lessons"], "media_items"], [["lesson_series"], "lessons"]] as const) {
+    const j = journal(only(...recorded));
+    await expect(cleanup(sb, j), child).rejects.toThrow(`${child} ${ids[child]}`);
+    expect(j.finished).toBe(false);
+    for (const t of JOURNALED) expect([child, t, await exists(t, ids[t])]).toEqual([child, t, true]);
+  }
+  const { data: m, error } = await sb.from("media_items").insert({ session_id: ids.sessions, kind: "photo", caption: `${TAG} ילד-זר` }).select("id").single();
+  if (error) throw error;
+  await expect(cleanup(sb, journal(only("sessions")))).rejects.toThrow(`media_items ${m.id}`);
+  expect(await exists("sessions", ids.sessions)).toBe(true);
+  // With every child recorded, the same parents go.
+  const whole = journal({ ...only(...JOURNALED), media_items: [ids.media_items, m.id] });
+  await cleanup(sb, whole);
+  expect(whole.finished).toBe(true);
+  for (const t of JOURNALED) expect([t, await exists(t, ids[t])]).toEqual([t, false]);
+});
+
+test("a file the storage did not delete stops the cleanup before any row goes, and the journal is kept", async () => {
+  const errors = async () => ({ Errors: [{ Key: "lessons/x/y.png", Code: "InternalError" }] });
+  await expect(deleteKeys(["lessons/x/y.png"], errors)).rejects.toThrow("lessons/x/y.png (InternalError)");
+  expect(await deleteKeys(["lessons/x/y.png"], async () => ({}))).toBe(1);
+
+  const sb = await db();
+  const { data, error } = await sb.from("lessons").insert({ space_id: "new-high-school", date: "2027-03-03", time: "09:00", notes: `${TAG} קובץ-שנשאר` }).select("id").single();
+  if (error) throw error;
+  const key = `lessons/${data.id}/e2e-${randomUUID()}.png`;
+  await putObject(key, PNG);
+  const failing = { "an error": async () => Promise.reject(new Error("storage down")), "a silent no-op": async (keys: string[]) => keys.length };
+  for (const [how, remove] of Object.entries(failing)) {
+    const j = journal({ lessons: [data.id] });
+    await expect(cleanup(sb, j, remove), how).rejects.toThrow(how === "an error" ? "storage down" : key);
+    expect([how, await exists("lessons", data.id), j.finished]).toEqual([how, true, false]);
+  }
+  await cleanup(sb, journal({ lessons: [data.id] }));
+  expect([await exists("lessons", data.id), await objectExists(key)]).toEqual([false, false]);
+});
+
+test("an unfinished rename: only the seed student is restored, by id; a failure keeps the journal; another renamed student stops the run", async () => {
+  const sb = await db();
+  const raw = await unjournaledDb();
+  const name = async (id: string) => (await raw.from("students").select("name").eq("id", id).single()).data!.name as string;
+  const mark = `${RENAMED} phone-390|${SEED.student.name}`;
+  const other = randomUUID();
+  record("students", [other]); // so that a kill here leaves nothing: the run's cleanup knows it
+  try {
+    const up = await raw.from("students").update({ name: mark }).eq("id", SEED.student.id);
+    if (up.error) throw up.error;
+    const ins = await raw.from("students").insert({ id: other, space_id: "private-lessons", name: `${RENAMED} אחרת|שם` });
+    if (ins.error) throw ins.error;
+
+    const broken = new Proxy(sb, {
+      get: (o, k) =>
+        k !== "from" ? Reflect.get(o, k) : (t: string) => Object.assign(o.from(t), t === "students" ? { update: () => ({ eq: () => ({ select: async () => ({ data: null, error: { message: "update failed" } }) }) }) } : {}),
+    });
+    const j = journal({});
+    await expect(cleanup(broken, j)).rejects.toThrow("update failed");
+    expect(j.finished).toBe(false);
+
+    const out = await cleanup(sb, journal({}));
+    expect(out.restoredNames).toBe(1);
+    expect(await name(SEED.student.id)).toBe(SEED.student.name);
+    expect(await name(other)).toBe(`${RENAMED} אחרת|שם`);
+    expect(await foreignRows(sb)).toContain(`students ${other}`);
+  } finally {
+    const back = await raw.from("students").update({ name: SEED.student.name }).eq("id", SEED.student.id);
+    const gone = await raw.from("students").delete().eq("id", other);
+    if (back.error || gone.error) throw back.error ?? gone.error;
+  }
 });
 
 test("the pre-run check reads past the API's row limit, and a slot or lesson is foreign by its hour alone", async () => {

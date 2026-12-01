@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { JOURNALED, TEST_PROJECT_REF, journalFetch, record, takeJournal } from "./journal.mjs";
+import { JOURNALED, TEST_PROJECT_REF, isTestProject, journalFetch, record, takeJournal } from "./journal.mjs";
 import { abortUploads, deleteKeys, listKeys } from "./r2";
 
 /**
@@ -36,7 +36,7 @@ function must<T>(r: { data: T | null; error: { message: string } | null }, what:
 
 export function assertTestEnvironment() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-  if (!url.includes(TEST_PROJECT_REF) || (process.env.PROD_SUPABASE_URL && url === process.env.PROD_SUPABASE_URL)) {
+  if (!isTestProject(url) || (process.env.PROD_SUPABASE_URL && url === process.env.PROD_SUPABASE_URL)) {
     throw new Error(`E2E refused: NEXT_PUBLIC_SUPABASE_URL is not the test project (${TEST_PROJECT_REF}).`);
   }
   if (!process.env.E2E_EMAIL || !process.env.E2E_PASSWORD) throw new Error("E2E refused: E2E_EMAIL / E2E_PASSWORD missing.");
@@ -63,11 +63,12 @@ export const unjournaledDb = () => signedIn(fetch);
 export const journaledEnv = () => ({ ...process.env, NODE_OPTIONS: "--import ./e2e/support/journal-preload.mjs" });
 
 type Row = { id: string } & Record<string, string | null>;
-/** Every row of `table`, past the API's row limit. */
-async function all(sb: SupabaseClient, table: string, columns: string): Promise<Row[]> {
+/** Every row of `table` (or those whose `where` column is one of the ids), past the API's row limit. */
+async function all(sb: SupabaseClient, table: string, columns: string, where?: [string, string[]]): Promise<Row[]> {
   const out: Row[] = [];
   for (;;) {
     let q = sb.from(table).select(columns).order("id").limit(500);
+    if (where) q = q.in(...where);
     if (out.length) q = q.gt("id", out[out.length - 1].id);
     const page = must(await q, `read ${table}`) as unknown as Row[];
     if (!page.length) return out;
@@ -76,17 +77,36 @@ async function all(sb: SupabaseClient, table: string, columns: string): Promise<
 }
 const chunks = (ids: string[]) => Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
 
+/** Marks the seed student's name while a test has it changed. */
+export const RENAMED = "שונה-אוטו";
+
 /** Children before parents (a lesson references its slot, a participant her student). */
-const DELETE_ORDER = ["media_items", "projects", "sessions", "lessons", "lesson_series", "groups", "songs", "students"];
+const DELETE_ORDER = ["media_items", "sessions", "projects", "lessons", "lesson_series", "groups", "songs", "students"];
+/** Rows that the database deletes with their parent, or that hold it: parent, child, the child's column. */
+const CHILDREN = [
+  ["projects", "sessions", "project_id"],
+  ["lessons", "media_items", "lesson_id"],
+  ["sessions", "media_items", "session_id"],
+  ["lesson_series", "lessons", "series_id"],
+];
 
 /**
  * Deletes the journaled rows and their files, by id and nothing else, and
- * undoes an unfinished rename. Counts are confirmed deletions; any error
- * throws, and the journal is kept for the next cleanup.
+ * undoes an unfinished rename of the seed student. Link rows go with their
+ * parents. Stops before deleting anything if a journaled row has a child no
+ * journal knows. Counts are confirmed deletions; any error throws, and the
+ * journal is kept for the next cleanup.
  */
-export async function cleanup(sb: SupabaseClient, { ids, done } = takeJournal()) {
+export async function cleanup(sb: SupabaseClient, { ids, done } = takeJournal(), removeFiles: (keys: string[]) => Promise<number> = deleteKeys) {
   const seed = fs.readFileSync("supabase/seed.sql", "utf8");
   for (const t of JOURNALED) for (const id of ids[t]) if (seed.includes(id)) throw new Error(`cleanup refused: ${t} ${id} is a seed row.`);
+  const strangers: string[] = [];
+  for (const [parent, child, column] of CHILDREN) {
+    const known = new Set(ids[child]);
+    for (const c of chunks(ids[parent]))
+      for (const r of await all(sb, child, `id,${column}`, [column, c])) if (!known.has(r.id)) strangers.push(`${child} ${r.id} (of ${parent} ${r[column]})`);
+  }
+  if (strangers.length) throw new Error(`cleanup refused: rows that no journal knows hang on recorded ones. Nothing was deleted:\n${strangers.join("\n")}`);
 
   const out: Record<string, number> = {};
   // Storage first: what lies under the journaled lessons and sessions, and the journaled media rows' files.
@@ -96,7 +116,9 @@ export async function cleanup(sb: SupabaseClient, { ids, done } = takeJournal())
   const keys = new Set((await listKeys()).filter(ours));
   for (const c of chunks(ids.media_items))
     for (const m of must(await sb.from("media_items").select("storage_key").in("id", c), "media keys")) if (m.storage_key) keys.add(m.storage_key);
-  out.objects = await deleteKeys([...keys]);
+  out.objects = await removeFiles([...keys]);
+  const kept = (await listKeys()).filter((k) => keys.has(k));
+  if (kept.length) throw new Error(`cleanup: still in the storage: ${kept.join(", ")}`);
 
   for (const t of DELETE_ORDER) {
     out[t] = 0;
@@ -106,14 +128,16 @@ export async function cleanup(sb: SupabaseClient, { ids, done } = takeJournal())
       if (left.length) throw new Error(`cleanup: still there in ${t}: ${left.map((r) => r.id).join(", ")}`);
     }
   }
+  // The only row a test renames is the seed student.
+  const [student] = must(await sb.from("students").select("name").eq("id", SEED.student.id), "read the seed student");
+  out.restoredNames = 0;
+  if (student?.name.includes(RENAMED)) {
+    const back = must(await sb.from("students").update({ name: SEED.student.name }).eq("id", SEED.student.id).select("id"), "restore the seed student's name");
+    if (back.length !== 1) throw new Error("cleanup: the seed student's name was not restored.");
+    out.restoredNames = 1;
+  }
   done();
 
-  const { data: renamed } = await sb.from("students").select("id,name").like("name", "%שונה-אוטו%");
-  for (const st of renamed ?? []) {
-    const orig = String(st.name).split("|")[1];
-    if (orig) await sb.from("students").update({ name: orig }).eq("id", st.id);
-  }
-  out.restoredNames = renamed?.length ?? 0;
   // Orphans: objects in the test bucket with no media row (should be 0).
   const known = new Set((await all(sb, "media_items", "id,storage_key")).map((m) => m.storage_key));
   out.orphanObjects = (await listKeys()).filter((k) => !known.has(k)).length;
@@ -123,13 +147,13 @@ export async function cleanup(sb: SupabaseClient, { ids, done } = takeJournal())
 /** The text a test marks, per table. */
 const TAGGED: Record<string, string> = { students: "name", groups: "name", songs: "title", lessons: "notes", projects: "name", sessions: "notes", media_items: "caption" };
 
-/** Rows that look like a test's: tagged, or a slot or lesson in the test hours. */
+/** Rows that look like a test's: tagged, a student still renamed, or a slot or lesson in the test hours. */
 export async function foreignRows(sb: SupabaseClient): Promise<string[]> {
   const inWindow = (t: string | null) => !!t && t >= TEST_WINDOW.from && t <= TEST_WINDOW.to;
   const out: string[] = [];
   for (const [table, col] of Object.entries(TAGGED))
     for (const r of await all(sb, table, table === "lessons" ? "id,notes,time" : `id,${col}`))
-      if (r[col]?.includes(TAG) || (table === "lessons" && inWindow(r.time))) out.push(`${table} ${r.id}`);
+      if (r[col]?.includes(TAG) || (table === "students" && r.name?.includes(RENAMED)) || (table === "lessons" && inWindow(r.time))) out.push(`${table} ${r.id}`);
   for (const r of await all(sb, "lesson_series", "id,time")) if (inWindow(r.time)) out.push(`lesson_series ${r.id}`);
   return out;
 }
