@@ -1,4 +1,7 @@
-/** The students page: its sort orders (pure). The numbers come from src/lib/attendance.ts. */
+import { summarizeStudent, type Participation } from "@/lib/attendance";
+import type { Moment } from "@/lib/lessonTime";
+
+/** The students page and a space's pool: numbers and sort orders (pure). The counting is src/lib/attendance.ts. */
 
 export const STUDENT_SORTS = [
   { id: "name", label: "שם" },
@@ -11,10 +14,16 @@ export type StudentSort = (typeof STUDENT_SORTS)[number]["id"];
 export function readStudentSort(v: string | string[] | undefined): StudentSort {
   return STUDENT_SORTS.find((s) => s.id === v)?.id ?? "name";
 }
-export const studentSortHref = (sort: StudentSort) => (sort === "name" ? "/students" : `/students?sort=${sort}`);
+export const studentSortHref = (sort: StudentSort, path = "/students") => (sort === "name" ? path : `${path}?sort=${sort}`);
 
 /** held: lessons or sessions that took place; last: the date of the last one (none yet: absent). */
 export type DirectoryStudent = { id: string; name: string; held: number; last?: string };
+
+/** What a row shows and sorts by, from her records. */
+export function studentNumbers(records: Participation[], now: Moment): Pick<DirectoryStudent, "held" | "last"> {
+  const { held, lastHeld } = summarizeStudent(records, now);
+  return { held, ...(lastHeld ? { last: lastHeld.date } : {}) };
+}
 
 /** By name; most first; or latest date first, students without one at the end. Equal: by name. */
 export function sortStudents<S extends DirectoryStudent>(students: S[], sort: StudentSort): S[] {

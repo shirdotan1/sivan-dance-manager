@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { StudentDirectory } from "@/components/StudentDirectory";
-import { summarizeStudent, type Participation } from "@/lib/attendance";
+import type { Participation } from "@/lib/attendance";
 import { getSpaceAttendance, getSpaces } from "@/lib/data/queries";
 import { nowInIsrael } from "@/lib/lessonTime";
 import { activeStudents } from "@/lib/lookup";
-import { readStudentSort, sortStudents } from "@/lib/studentSort";
+import { readStudentSort, sortStudents, studentNumbers } from "@/lib/studentSort";
 
 export const metadata: Metadata = { title: "תלמידות" };
 
@@ -30,10 +30,7 @@ export default async function StudentsPage({ searchParams }: PageProps<"/student
           name: s.name,
           isPrivate: s.kind === "private",
           students: sortStudents(
-            activeStudents(s.students).map(({ id, name }) => {
-              const { held, lastHeld } = summarizeStudent(recordsOf(id), now);
-              return { id, name, held, ...(lastHeld ? { last: lastHeld.date } : {}) };
-            }),
+            activeStudents(s.students).map(({ id, name }) => ({ id, name, ...studentNumbers(recordsOf(id), now) })),
             sort,
           ),
         }))}

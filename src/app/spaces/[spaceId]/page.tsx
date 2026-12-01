@@ -7,23 +7,25 @@ import { PoolManager } from "@/components/PoolManager";
 import { RenewalAlert } from "@/components/RenewalAlert";
 import { ScheduleStrip } from "@/components/ScheduleStrip";
 import { SpaceOverview } from "@/components/SpaceOverview";
-import { getLessonsForSpace, getProjects, getMaterials, getSpace } from "@/lib/data/queries";
+import { getLessonsForSpace, getProjects, getMaterials, getSpace, getSpaceAttendance, type SpaceAttendance } from "@/lib/data/queries";
 import { activeSlots, attentionDates, getSeriesForSpace, renewSpace } from "@/lib/data/series";
 import { hasStarted, nowInIsrael, tookPlace } from "@/lib/lessonTime";
 import { requireUser } from "@/lib/supabase/server";
 import { formatCurrency, formatDate, projectTypeLabel, todayIso } from "@/lib/format";
 import { activeStudents, studentsByIds } from "@/lib/lookup";
-import type { Lesson, PrivateSpace, StudioSpace } from "@/lib/types";
+import { readStudentSort, sortStudents, studentNumbers, type StudentSort } from "@/lib/studentSort";
+import type { Lesson, PrivateSpace, Space, StudioSpace } from "@/lib/types";
 
 export async function generateMetadata({ params }: PageProps<"/spaces/[spaceId]">): Promise<Metadata> {
   const { spaceId } = await params;
   return { title: (await getSpace(spaceId))?.name ?? "מרחב לא נמצא" };
 }
 
-export default async function SpacePage({ params }: PageProps<"/spaces/[spaceId]">) {
+export default async function SpacePage({ params, searchParams }: PageProps<"/spaces/[spaceId]">) {
   const { spaceId } = await params;
   const space = await getSpace(spaceId);
   if (!space) notFound();
+  const sort = readStudentSort((await searchParams).sort);
 
   return (
     <>
@@ -31,18 +33,31 @@ export default async function SpacePage({ params }: PageProps<"/spaces/[spaceId]
       <h1 className="mb-2">{space.name}</h1>
       <p className="mb-6 text-muted">{space.description}</p>
 
-      {space.kind === "studio" ? <StudioSpaceView space={space} /> : <PrivateSpaceView space={space} />}
+      {space.kind === "studio" ? <StudioSpaceView space={space} sort={sort} /> : <PrivateSpaceView space={space} sort={sort} />}
     </>
   );
 }
 
-async function StudioSpaceView({ space }: { space: StudioSpace }) {
+/** The pool with each student's numbers in this space, sorted. */
+function sortedPool(space: Space, { recordsByStudent }: SpaceAttendance, sort: StudentSort) {
+  const now = nowInIsrael();
+  return sortStudents(
+    activeStudents(space.students).map((s) => ({ ...s, ...studentNumbers(recordsByStudent.get(s.id) ?? [], now) })),
+    sort,
+  );
+}
+
+async function StudioSpaceView({ space, sort }: { space: StudioSpace; sort: StudentSort }) {
   const { supabase } = await requireUser();
   // Weekly slots: fill the next 8 weeks before showing the lessons. A failure
   // must not hide the page: it is shown under the strip, and the next view renews again.
   const { result: renewal, error: renewalError } = await renewSpace(supabase, space.id);
-  const [spaceLessons, series] = await Promise.all([getLessonsForSpace(space.id), getSeriesForSpace(supabase, space.id)]);
-  const pool = activeStudents(space.students);
+  const [spaceLessons, series, attendance] = await Promise.all([
+    getLessonsForSpace(space.id),
+    getSeriesForSpace(supabase, space.id),
+    getSpaceAttendance(space),
+  ]);
+  const pool = sortedPool(space, attendance, sort);
   // The shared rule (src/lib/lessonTime.ts): a lesson has "happened" once its
   // start (date + time, Israel) passed; it counts if it also isn't cancelled.
   const now = nowInIsrael();
@@ -99,23 +114,23 @@ async function StudioSpaceView({ space }: { space: StudioSpace }) {
         )}
       </section>
 
-      <SpaceOverview space={space} />
+      <SpaceOverview space={space} attendance={attendance} />
 
       <section aria-labelledby="students-heading">
         <h2 id="students-heading" className="mb-3">
           מאגר התלמידות ({pool.length})
         </h2>
         <div className="card py-2">
-          <PoolManager spaceId={space.id} students={pool} />
+          <PoolManager spaceId={space.id} students={pool} sort={sort} isPrivate={false} />
         </div>
       </section>
     </>
   );
 }
 
-async function PrivateSpaceView({ space }: { space: PrivateSpace }) {
-  const [projects, songs] = await Promise.all([getProjects(), getMaterials()]);
-  const pool = activeStudents(space.students);
+async function PrivateSpaceView({ space, sort }: { space: PrivateSpace; sort: StudentSort }) {
+  const [projects, songs, attendance] = await Promise.all([getProjects(), getMaterials(), getSpaceAttendance(space)]);
+  const pool = sortedPool(space, attendance, sort);
   const openTotal = projects
     .flatMap((p) => p.sessions.flatMap((se) => se.payments))
     .filter((p) => !p.paid)
@@ -174,14 +189,14 @@ async function PrivateSpaceView({ space }: { space: PrivateSpace }) {
         </ul>
       </section>
 
-      <SpaceOverview space={space} />
+      <SpaceOverview space={space} attendance={attendance} />
 
       <section aria-labelledby="students-heading">
         <h2 id="students-heading" className="mb-3">
           מאגר התלמידות ({pool.length})
         </h2>
         <div className="card py-2">
-          <PoolManager spaceId={space.id} students={pool} />
+          <PoolManager spaceId={space.id} students={pool} sort={sort} isPrivate />
         </div>
       </section>
     </>

@@ -505,15 +505,17 @@ export async function getStudentCard(studentId: string): Promise<StudentCard | u
 
 // ---------- Space attendance (radar, month summary) ----------
 
+export type SpaceAttendance = {
+  events: { id: string; date: string; time: string; cancelled?: boolean }[];
+  recordsByStudent: Map<string, Participation[]>;
+};
+
 /**
  * Every lesson (studio) or session (private) of a space, and per student the
  * participation records — lesson_participants for lessons, session_payments
  * for sessions (PM ruling 25.11). Counting is left to src/lib/attendance.ts.
  */
-export async function getSpaceAttendance(space: Space): Promise<{
-  events: { id: string; date: string; time: string; cancelled?: boolean }[];
-  recordsByStudent: Map<string, Participation[]>;
-}> {
+export async function getSpaceAttendance(space: Space): Promise<SpaceAttendance> {
   const { supabase } = await requireUser();
   const recordsByStudent = new Map<string, Participation[]>();
   const add = (studentId: string, r: Participation) => recordsByStudent.set(studentId, [...(recordsByStudent.get(studentId) ?? []), r]);

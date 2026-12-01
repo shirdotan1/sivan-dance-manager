@@ -4,12 +4,16 @@ import { useId, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { StudentEditForm } from "@/components/StudentEditForm";
 import { StudentLink } from "@/components/StudentLink";
+import { StudentNumbers, StudentSortNav } from "@/components/StudentSorting";
 import { addStudent, removeStudentFromPool } from "@/lib/actions/students";
 import { useActionForm } from "@/lib/actions/useActionForm";
+import type { DirectoryStudent, StudentSort } from "@/lib/studentSort";
 import type { Student } from "@/lib/types";
 
-/** The space's pool: list with tap-to-call phones, remove (with confirm), and add. */
-export function PoolManager({ spaceId, students }: { spaceId: string; students: Student[] }) {
+type PoolStudent = Student & DirectoryStudent;
+
+/** The space's pool, sorted (?sort=, with the students page's rules and wording): list with numbers, tap-to-call phones, remove (with confirm), and add. */
+export function PoolManager({ spaceId, students, sort, isPrivate }: { spaceId: string; students: PoolStudent[]; sort: StudentSort; isPrivate: boolean }) {
   const id = useId();
   const { state, onSubmit, pending } = useActionForm(addStudent.bind(null, spaceId));
   /** Which row's edit form is open (one at a time). */
@@ -17,13 +21,21 @@ export function PoolManager({ spaceId, students }: { spaceId: string; students: 
 
   return (
     <>
+      {students.length > 0 && <StudentSortNav sort={sort} path={`/spaces/${spaceId}`} />}
       {students.length === 0 ? (
         <p className="empty-state mb-4">אין עדיין תלמידות במאגר. אפשר להוסיף בטופס למטה.</p>
       ) : (
         <ul className="divider-list" role="list">
           {students.map((student) => (
             <li key={student.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1">
-              <StudentLink student={student} className="font-medium" />
+              <span className="min-w-0 wrap-anywhere">
+                <bdi>
+                  <StudentLink student={student} className="font-medium" />
+                </bdi>
+                <span className="block text-sm text-muted">
+                  <StudentNumbers student={student} isPrivate={isPrivate} />
+                </span>
+              </span>
               <span className="flex items-center gap-2">
                 {student.phone && (
                   <a
