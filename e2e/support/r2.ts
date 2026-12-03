@@ -3,6 +3,7 @@ import {
   DeleteObjectsCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
+  type ListMultipartUploadsCommandOutput,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -44,11 +45,18 @@ export async function listKeys(prefix = "") {
   return keys;
 }
 
-export async function deleteKeys(keys: string[]) {
+type DeleteAnswer = { Errors?: { Key?: string; Code?: string }[] };
+const sendDelete = (Objects: { Key: string }[]): Promise<DeleteAnswer> => {
   const { client, Bucket } = testBucket();
+  return client.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }));
+};
+
+/** Deletes the objects; a file the storage failed to delete (reported inside a 200 answer) throws. */
+export async function deleteKeys(keys: string[], send = sendDelete) {
   for (let i = 0; i < keys.length; i += 1000) {
     const Objects = keys.slice(i, i + 1000).map((Key) => ({ Key }));
-    if (Objects.length) await client.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }));
+    const failed = (await send(Objects)).Errors ?? [];
+    if (failed.length) throw new Error(`storage: ${failed.length} file(s) not deleted: ${failed.map((e) => `${e.Key} (${e.Code})`).join(", ")}`);
   }
   return keys.length;
 }
@@ -62,13 +70,20 @@ export async function putObject(key: string, body: Buffer | string = "x") {
 /** Multipart uploads still open under a prefix (should be none after a cancel). */
 export async function openUploads(prefix: string) {
   const { client, Bucket } = testBucket();
-  const out = await client.send(new ListMultipartUploadsCommand({ Bucket, Prefix: prefix }));
-  return (out.Uploads ?? []).map((u) => ({ key: u.Key!, uploadId: u.UploadId! }));
+  const uploads: { key: string; uploadId: string }[] = [];
+  let next: { KeyMarker?: string; UploadIdMarker?: string } | undefined = {};
+  while (next) {
+    const out: ListMultipartUploadsCommandOutput = await client.send(new ListMultipartUploadsCommand({ Bucket, Prefix: prefix, ...next }));
+    uploads.push(...(out.Uploads ?? []).map((u) => ({ key: u.Key!, uploadId: u.UploadId! })));
+    next = out.IsTruncated ? { KeyMarker: out.NextKeyMarker, UploadIdMarker: out.NextUploadIdMarker } : undefined;
+  }
+  return uploads;
 }
 
-export async function abortUploads(prefix: string) {
+/** Aborts the open uploads under a prefix whose key is `only`'s. */
+export async function abortUploads(prefix: string, only: (key: string) => boolean) {
   const { client, Bucket } = testBucket();
-  const open = await openUploads(prefix);
+  const open = (await openUploads(prefix)).filter((u) => only(u.key));
   for (const u of open) await client.send(new AbortMultipartUploadCommand({ Bucket, Key: u.key, UploadId: u.uploadId }));
   return open.length;
 }

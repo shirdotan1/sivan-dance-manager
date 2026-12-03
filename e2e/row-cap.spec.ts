@@ -7,7 +7,7 @@ import { FAULT_PORT } from "../playwright.config";
 import { addDays } from "../src/lib/format";
 import { nowInIsrael } from "../src/lib/lessonTime";
 import { allRows } from "../src/lib/paging";
-import { TAG, db } from "./support/env";
+import { TAG, db, journaledEnv } from "./support/env";
 import { expect, go, main, test, vis } from "./support/fixtures";
 
 /**
@@ -171,7 +171,7 @@ test("restore drill: a file that doesn't match the source's counts, or an older 
   const drill = (doc: object) => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "drill-")), "export.json");
     fs.writeFileSync(file, JSON.stringify({ app: "sivan-dance-manager", format: 1, exportedAt: new Date().toISOString(), ...doc }));
-    return spawnSync("node", ["scripts/restore-drill.mjs", file], { env: process.env, encoding: "utf8" });
+    return spawnSync("node", ["scripts/restore-drill.mjs", file], { env: journaledEnv(), encoding: "utf8" });
   };
   const sb = await db();
   const none = async (rows: { id: string }[]) => {

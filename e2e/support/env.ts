@@ -1,20 +1,19 @@
 import fs from "node:fs";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { JOURNALED, TEST_PROJECT_REF, isTestProject, journalFetch, record, takeJournal } from "./journal.mjs";
 import { abortUploads, deleteKeys, listKeys } from "./r2";
 
-/** The Supabase TEST project. Tests create and delete rows; never production. */
-export const TEST_PROJECT_REF = "gapprimwuxufzdjcnwwm";
-
-/** Marker for every row a test creates; cleanup deletes by it. */
+/**
+ * Marks test rows for the eye and for the pre-run check. Nothing is ever
+ * deleted by it: the cleanup deletes only journaled ids (journal.mjs).
+ */
 export const TAG = "בדיקה-אוטו";
 
 /**
- * Weekly slots have no text to tag. Every slot a test creates is recorded
- * (recordSeries) the moment it exists; cleanup deletes only recorded ids.
- * Tests also keep slots in the test hours (04:00–06:59: 04 at the phone
- * width, 05 at the desktop width, 06 for function-level tests) — an extra filter on top of the ids,
- * never the selection itself. Times typed into a form must be whole
- * 5 minutes (the time fields use step=300).
+ * Tests keep weekly slots in the test hours (04:00–06:59: 04 at the phone
+ * width, 05 at the desktop width, 06 for function-level tests); a slot or
+ * lesson left there stops the next run (assertNoForeignRows). Times typed
+ * into a form must be whole 5 minutes (the time fields use step=300).
  */
 export const TEST_HOUR = "05";
 /**
@@ -26,21 +25,8 @@ export const TEST_WINDOW = { from: "04:00", to: "06:59:59" } as const;
 /** A test slot time: 04:mm at the phone width, 05:mm at the desktop width. */
 export const testSlotTime = (projectName: string, minute: number) =>
   `${projectName === "desktop-1280" ? "05" : "04"}:${String(minute).padStart(2, "0")}`;
-const REGISTRY = "e2e/.state/created-series.json";
-
-const readRegistry = (): string[] => {
-  try {
-    return JSON.parse(fs.readFileSync(REGISTRY, "utf8"));
-  } catch {
-    return [];
-  }
-};
-
-/** Records a slot this suite created (call right after creating it). */
-export function recordSeries(id: string) {
-  fs.mkdirSync("e2e/.state", { recursive: true });
-  fs.writeFileSync(REGISTRY, JSON.stringify([...new Set([...readRegistry(), id])]));
-}
+/** A slot found after the app created it. The journal already has it; recording twice is harmless. */
+export const recordSeries = (id: string) => record("lesson_series", [id]);
 
 /** A Supabase result that must succeed: cleanup fails loudly instead of reporting a guess. */
 function must<T>(r: { data: T | null; error: { message: string } | null }, what: string): T {
@@ -50,7 +36,7 @@ function must<T>(r: { data: T | null; error: { message: string } | null }, what:
 
 export function assertTestEnvironment() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-  if (!url.includes(TEST_PROJECT_REF) || (process.env.PROD_SUPABASE_URL && url === process.env.PROD_SUPABASE_URL)) {
+  if (!isTestProject(url) || (process.env.PROD_SUPABASE_URL && url === process.env.PROD_SUPABASE_URL)) {
     throw new Error(`E2E refused: NEXT_PUBLIC_SUPABASE_URL is not the test project (${TEST_PROJECT_REF}).`);
   }
   if (!process.env.E2E_EMAIL || !process.env.E2E_PASSWORD) throw new Error("E2E refused: E2E_EMAIL / E2E_PASSWORD missing.");
@@ -58,88 +44,124 @@ export function assertTestEnvironment() {
 
 let client: Promise<SupabaseClient> | undefined;
 
-/** A client signed in as the test user (RLS applies, like the app). */
-export function db(): Promise<SupabaseClient> {
+async function signedIn(f: typeof fetch): Promise<SupabaseClient> {
   assertTestEnvironment();
-  client ??= (async () => {
-    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
-      auth: { persistSession: false },
-    });
-    const { error } = await sb.auth.signInWithPassword({ email: process.env.E2E_EMAIL!, password: process.env.E2E_PASSWORD! });
-    if (error) throw error;
-    return sb;
-  })();
-  return client;
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    auth: { persistSession: false },
+    global: { fetch: f },
+  });
+  const { error } = await sb.auth.signInWithPassword({ email: process.env.E2E_EMAIL!, password: process.env.E2E_PASSWORD! });
+  if (error) throw error;
+  return sb;
 }
+/** A client signed in as the test user (RLS applies, like the app). Its inserts are journaled. */
+export const db = () => (client ??= signedIn(journalFetch(fetch)));
+/** The same, unjournaled: only for proving that the cleanup leaves such rows alone. Delete them by id. */
+export const unjournaledDb = () => signedIn(fetch);
+
+/** The environment for a script a test spawns: its inserts are journaled too. */
+export const journaledEnv = () => ({ ...process.env, NODE_OPTIONS: "--import ./e2e/support/journal-preload.mjs" });
+
+type Row = { id: string } & Record<string, string | null>;
+/** Every row of `table` (or those whose `where` column is one of the ids), past the API's row limit. */
+async function all(sb: SupabaseClient, table: string, columns: string, where?: [string, string[]]): Promise<Row[]> {
+  const out: Row[] = [];
+  for (;;) {
+    let q = sb.from(table).select(columns).order("id").limit(500);
+    if (where) q = q.in(...where);
+    if (out.length) q = q.gt("id", out[out.length - 1].id);
+    const page = must(await q, `read ${table}`) as unknown as Row[];
+    if (!page.length) return out;
+    out.push(...page);
+  }
+}
+const chunks = (ids: string[]) => Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
+
+/** Marks the seed student's name while a test has it changed. */
+export const RENAMED = "שונה-אוטו";
+
+/** Children before parents (a lesson references its slot, a participant her student). */
+const DELETE_ORDER = ["media_items", "sessions", "projects", "lessons", "lesson_series", "groups", "songs", "students"];
+/** Rows that the database deletes with their parent, or that hold it: parent, child, the child's column. */
+const CHILDREN = [
+  ["projects", "sessions", "project_id"],
+  ["lessons", "media_items", "lesson_id"],
+  ["sessions", "media_items", "session_id"],
+  ["lesson_series", "lessons", "series_id"],
+];
 
 /**
- * Deletes everything tests created (tagged rows; recorded slots) and undoes
- * an unfinished rename. Counts are confirmed deletions; any error throws.
+ * Deletes the journaled rows and their files, by id and nothing else, and
+ * undoes an unfinished rename of the seed student. Link rows go with their
+ * parents. Stops before deleting anything if a journaled row has a child no
+ * journal knows. Counts are confirmed deletions; any error throws, and the
+ * journal is kept for the next cleanup.
  */
-export async function cleanup(sb: SupabaseClient) {
-  const out: Record<string, number | string> = {};
-  // Recorded test slots (and, as an extra filter, only in the test hour). Their
-  // occurrences go first: lessons reference slots (RESTRICT).
-  const recorded = readRegistry();
-  if (recorded.length) {
-    const found = must(
-      await sb.from("lesson_series").select("id").in("id", recorded).gte("time", TEST_WINDOW.from).lte("time", TEST_WINDOW.to),
-      "find recorded series",
-    ).map((r: { id: string }) => r.id);
-    if (found.length) {
-      const serLessons = must(await sb.from("lessons").select("id").in("series_id", found), "series lessons");
-      for (const l of serLessons as { id: string }[]) await deleteKeys(await listKeys(`lessons/${l.id}/`));
-      const deletedLessons = must(await sb.from("lessons").delete().in("series_id", found).select("id"), "delete series lessons");
-      if (deletedLessons.length !== serLessons.length) throw new Error(`cleanup: deleted ${deletedLessons.length}/${serLessons.length} series lessons`);
-      const deleted = must(await sb.from("lesson_series").delete().in("id", found).select("id"), "delete series");
-      if (deleted.length !== found.length) throw new Error(`cleanup: deleted ${deleted.length}/${found.length} recorded series`);
-      out.seriesLessons = deletedLessons.length;
+export async function cleanup(sb: SupabaseClient, { ids, done } = takeJournal(), removeFiles: (keys: string[]) => Promise<number> = deleteKeys) {
+  const seed = fs.readFileSync("supabase/seed.sql", "utf8");
+  for (const t of JOURNALED) for (const id of ids[t]) if (seed.includes(id)) throw new Error(`cleanup refused: ${t} ${id} is a seed row.`);
+  const strangers: string[] = [];
+  for (const [parent, child, column] of CHILDREN) {
+    const known = new Set(ids[child]);
+    for (const c of chunks(ids[parent]))
+      for (const r of await all(sb, child, `id,${column}`, [column, c])) if (!known.has(r.id)) strangers.push(`${child} ${r.id} (of ${parent} ${r[column]})`);
+  }
+  if (strangers.length) throw new Error(`cleanup refused: rows that no journal knows hang on recorded ones. Nothing was deleted:\n${strangers.join("\n")}`);
+
+  const out: Record<string, number> = {};
+  // Storage first: what lies under the journaled lessons and sessions, and the journaled media rows' files.
+  const owned = new Set([...ids.lessons.map((id) => `lessons/${id}`), ...ids.sessions.map((id) => `sessions/${id}`)]);
+  const ours = (key: string) => owned.has(key.split("/").slice(0, 2).join("/"));
+  out.openUploads = await abortUploads("", ours);
+  const keys = new Set((await listKeys()).filter(ours));
+  for (const c of chunks(ids.media_items))
+    for (const m of must(await sb.from("media_items").select("storage_key").in("id", c), "media keys")) if (m.storage_key) keys.add(m.storage_key);
+  out.objects = await removeFiles([...keys]);
+  const kept = (await listKeys()).filter((k) => keys.has(k));
+  if (kept.length) throw new Error(`cleanup: still in the storage: ${kept.join(", ")}`);
+
+  for (const t of DELETE_ORDER) {
+    out[t] = 0;
+    for (const c of chunks(ids[t])) {
+      out[t] += must(await sb.from(t).delete().in("id", c).select("id"), `delete ${t}`).length;
+      const left = must(await sb.from(t).select("id").in("id", c), `confirm ${t}`);
+      if (left.length) throw new Error(`cleanup: still there in ${t}: ${left.map((r) => r.id).join(", ")}`);
     }
-    out.series = found.length;
-    fs.writeFileSync(REGISTRY, "[]");
-  } else out.series = 0;
-  // Storage first: objects of tagged lessons/sessions and of tagged media rows.
-  const [{ data: tl }, { data: ts }, { data: tm }] = await Promise.all([
-    sb.from("lessons").select("id").like("notes", `%${TAG}%`),
-    sb.from("sessions").select("id").like("notes", `%${TAG}%`),
-    sb.from("media_items").select("id,storage_key").like("caption", `%${TAG}%`),
-  ]);
-  const { data: tp } = await sb.from("projects").select("id").like("name", `%${TAG}%`);
-  const { data: tps } = tp?.length ? await sb.from("sessions").select("id").in("project_id", tp.map((p) => p.id)) : { data: [] };
-  let objects = 0;
-  let openUploads = 0;
-  const prefixes = [
-    ...(tps ?? []).map((s) => `sessions/${s.id}/`),
-    ...(tl ?? []).map((l) => `lessons/${l.id}/`),
-    ...(ts ?? []).map((s) => `sessions/${s.id}/`),
-  ];
-  for (const prefix of prefixes) {
-    openUploads += await abortUploads(prefix);
-    objects += await deleteKeys(await listKeys(prefix));
   }
-  out.openUploads = openUploads;
-  objects += await deleteKeys((tm ?? []).flatMap((m) => (m.storage_key ? [m.storage_key] : [])));
-  out.objects = objects;
-  out.media_items = must(await sb.from("media_items").delete().like("caption", `%${TAG}%`).select("id"), "delete media_items").length;
-  const del = async (table: string, col: string) => {
-    out[table] = must(await sb.from(table).delete().like(col, `%${TAG}%`).select("id"), `delete ${table}`).length;
-  };
-  await del("projects", "name");
-  await del("lessons", "notes");
-  await del("sessions", "notes");
-  await del("songs", "title");
-  const { data: renamed } = await sb.from("students").select("id,name").like("name", "%שונה-אוטו%");
-  for (const st of renamed ?? []) {
-    const orig = String(st.name).split("|")[1];
-    if (orig) await sb.from("students").update({ name: orig }).eq("id", st.id);
+  // The only row a test renames is the seed student.
+  const [student] = must(await sb.from("students").select("name").eq("id", SEED.student.id), "read the seed student");
+  out.restoredNames = 0;
+  if (student?.name.includes(RENAMED)) {
+    const back = must(await sb.from("students").update({ name: SEED.student.name }).eq("id", SEED.student.id).select("id"), "restore the seed student's name");
+    if (back.length !== 1) throw new Error("cleanup: the seed student's name was not restored.");
+    out.restoredNames = 1;
   }
-  out.restoredNames = renamed?.length ?? 0;
-  await del("students", "name");
+  done();
+
   // Orphans: objects in the test bucket with no media row (should be 0).
-  const { data: keyed } = await sb.from("media_items").select("storage_key").not("storage_key", "is", null);
-  const known = new Set((keyed ?? []).map((m) => m.storage_key));
+  const known = new Set((await all(sb, "media_items", "id,storage_key")).map((m) => m.storage_key));
   out.orphanObjects = (await listKeys()).filter((k) => !known.has(k)).length;
   return out;
+}
+
+/** The text a test marks, per table. */
+const TAGGED: Record<string, string> = { students: "name", groups: "name", songs: "title", lessons: "notes", projects: "name", sessions: "notes", media_items: "caption" };
+
+/** Rows that look like a test's: tagged, a student still renamed, or a slot or lesson in the test hours. */
+export async function foreignRows(sb: SupabaseClient): Promise<string[]> {
+  const inWindow = (t: string | null) => !!t && t >= TEST_WINDOW.from && t <= TEST_WINDOW.to;
+  const out: string[] = [];
+  for (const [table, col] of Object.entries(TAGGED))
+    for (const r of await all(sb, table, table === "lessons" ? "id,notes,time" : `id,${col}`))
+      if (r[col]?.includes(TAG) || (table === "students" && r.name?.includes(RENAMED)) || (table === "lessons" && inWindow(r.time))) out.push(`${table} ${r.id}`);
+  for (const r of await all(sb, "lesson_series", "id,time")) if (inWindow(r.time)) out.push(`lesson_series ${r.id}`);
+  return out;
+}
+
+/** After the cleanup nothing of a test's may be left. If something is, the run stops; nothing is deleted. */
+export async function assertNoForeignRows(sb: SupabaseClient) {
+  const rows = await foreignRows(sb);
+  if (rows.length) throw new Error(`E2E refused: ${rows.length} row(s) that no journal knows. Nothing was deleted; delete them only with approval:\n${rows.join("\n")}`);
 }
 
 /** Seed rows (fixed ids from supabase/seed.sql) the tests read and restore. */

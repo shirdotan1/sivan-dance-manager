@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { TAG, db } from "./support/env";
+import { TAG, db, journaledEnv } from "./support/env";
 import { expect, test } from "./support/fixtures";
 
 /** scripts/restore-drill.mjs: restores and undoes exactly what it inserted — even after a mid-table failure. */
@@ -22,7 +22,7 @@ const student = (n: number, spaceId = "private-lessons") => ({
 function runDrill(doc: object) {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "drill-")), "export.json");
   fs.writeFileSync(file, JSON.stringify(doc));
-  return spawnSync("node", ["scripts/restore-drill.mjs", file], { env: process.env, encoding: "utf8" });
+  return spawnSync("node", ["scripts/restore-drill.mjs", file], { env: journaledEnv(), encoding: "utf8" });
 }
 const remaining = async (ids: string[]) => (await (await db()).from("students").select("id").in("id", ids)).data!.length;
 
